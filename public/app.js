@@ -110,6 +110,7 @@ function spacesPage(){
     return `<button class="back" data-back="${esc(s.parentId||"")}">${icon("back")} 상위 공간</button>
       <div class="heading"><div><p class="eyebrow">${esc(placePath(s.id))}</p><h1>${esc(s.name)}</h1><p class="sub">${kinds[s.kind]}의 수납 기록</p></div><button class="secondary" data-edit-space="${esc(s.id)}">${icon("edit")} 수정</button></div>
       <div class="actions"><button class="primary" data-add-child="${esc(s.id)}">${icon("plus")} 하위 공간</button><button class="secondary" data-add-item="${esc(s.id)}">${icon("plus")} 물건 등록</button><button class="secondary" data-bind="${esc(s.id)}">${icon("scan")} QR 연결</button></div>
+      ${s.kind!=="room"?`<div class="section-head"><h2>가구 내부</h2><button class="secondary" data-layout="${esc(s.id)}">칸 배치 편집</button></div>${interiorView(s.id)}`:""}
       ${locationPreview(s)}
       <div class="section-head"><h2>하위 수납공간</h2></div><div class="cards">${kids.map(card).join("")||'<p class="empty-note">서랍이나 보관함을 추가해 보세요.</p>'}</div>
       <div class="section-head" style="margin-top:26px"><h2>이 공간의 물건</h2><small>${contents.length}개</small></div><div class="list">${contents.map(rowItem).join("")||'<p class="empty-note">아직 등록한 물건이 없어요.</p>'}</div>`;
@@ -329,6 +330,7 @@ document.addEventListener("click",e=>{
   if(d.addItem){itemForm(null,d.addItem);return}
   if(d.item){itemForm(d.item);return}
   if(d.bind){openScan(d.bind);return}
+  if(d.layout){openLayout(d.layout);return}
 });
 function closeModalIfOpen(){if(dlg.open)closeModal()}
 async function init(){
@@ -358,3 +360,145 @@ $("#sync").parentElement.onclick=()=>{
 $("#accountBtn").onclick=()=>modal("내 계정",`<p class="muted">현재 로그인한 계정</p><p style="overflow-wrap:anywhere;margin:9px 0 18px">${esc($("#account").textContent)}</p><a class="secondary" href="/signout-with-chatgpt?return_to=%2F" target="_top">로그아웃</a>`);
 window.addEventListener("beforeunload",e=>{if(dirty||saving){e.preventDefault();e.returnValue=""}});
 init();
+
+// Interior rectangles are percentages of the cabinet face. Space IDs remain
+// unchanged so item locations and QR links continue to refer to the same space.
+function gridRect(n, rows, cols) {
+  return {x:(n%cols)*100/cols,y:Math.floor(n/cols)*100/rows,w:100/cols,h:100/rows};
+}
+function interiorCells(sid) {
+  const kids=children(sid), cols=Math.max(1,Math.ceil(Math.sqrt(kids.length)));
+  return kids.map((s,n)=>({...s,cell:s.cell||gridRect(n,Math.ceil(kids.length/cols),cols)}));
+}
+function cellStyle(r) {
+  return 'left:'+r.x+'%;top:'+r.y+'%;width:'+r.w+'%;height:'+r.h+'%';
+}
+function interiorView(sid) {
+  const cells=interiorCells(sid);
+  if(!cells.length)return '<p class="empty-note">칸 배치 편집에서 선반과 서랍을 만들 수 있어요.</p>';
+  return '<div class="interior-board">'+cells.map(s=>'<button class="interior-cell" style="'+cellStyle(s.cell)+'" data-open="'+esc(s.id)+'"><strong>'+esc(s.name)+'</strong><small>'+esc(kinds[s.kind])+' · 물건 '+items(s.id).length+'개</small></button>').join('')+'</div>';
+}
+function overlaps(a,b) {
+  const e=0.01;
+  return a.x<b.x+b.w-e&&a.x+a.w>b.x+e&&a.y<b.y+b.h-e&&a.y+a.h>b.y+e;
+}
+// Estimate repeated straight boundaries from image gradients, entirely on device.
+async function estimateGrid(file) {
+  const bitmap=await createImageBitmap(file);
+  const canvas=document.createElement('canvas'), scale=Math.min(1,640/Math.max(bitmap.width,bitmap.height));
+  const w=canvas.width=Math.max(2,Math.round(bitmap.width*scale)), h=canvas.height=Math.max(2,Math.round(bitmap.height*scale));
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.drawImage(bitmap,0,0,w,h);bitmap.close();
+  const rgba=ctx.getImageData(0,0,w,h).data, gray=new Float32Array(w*h);
+  for(let i=0;i<gray.length;i++)gray[i]=rgba[i*4]*.299+rgba[i*4+1]*.587+rgba[i*4+2]*.114;
+  const xs=new Float64Array(w),ys=new Float64Array(h);
+  for(let y=1;y<h;y++)for(let x=1;x<w;x++){
+    const p=y*w+x;
+    xs[x]+=Math.abs(gray[p]-gray[p-1])/h;
+    ys[y]+=Math.abs(gray[p]-gray[p-w])/w;
+  }
+  function countLines(scores) {
+    const len=scores.length, margin=Math.max(3,Math.round(len*.07)), gap=Math.max(4,Math.round(len*.09));
+    const values=Array.from(scores), inner=values.slice(margin,len-margin).sort((a,b)=>a-b);
+    if(!inner.length)return 1;
+    const median=inner[Math.floor(inner.length/2)], peak=Math.max(...inner);
+    if(peak<3)return 1;
+    const candidates=[];
+    for(let i=margin;i<len-margin;i++)if(values[i]>=Math.max(3,median*1.7,peak*.48)&&values[i]>=values[i-1]&&values[i]>values[i+1])candidates.push(i);
+    const chosen=[];
+    for(const i of candidates.sort((a,b)=>values[b]-values[a]))if(chosen.every(j=>Math.abs(i-j)>gap))chosen.push(i);
+    return Math.min(6,chosen.length+1);
+  }
+  return {rows:countLines(ys),cols:countLines(xs),preview:canvas.toDataURL('image/jpeg',.7)};
+}
+function openLayout(sid) {
+  const parent=space(sid);if(!parent)return;
+  let draft=interiorCells(sid).map(s=>({...s,cell:{...s.cell}}));
+  let active=draft[0]?.id||null, preview='', rows=1,cols=1;
+  modal('가구 칸 배치 편집', '<p class="muted">'+esc(parent.name)+' 내부를 편집하세요. 변경사항은 저장할 때 적용됩니다.</p>'+
+    '<label class="field">가구 내부 사진으로 초안 만들기<input id="layoutPhoto" type="file" accept="image/*"></label>'+
+    '<p class="muted" id="photoHint">사진은 이 기기에서만 분석합니다. 가려진 칸은 확인할 수 없습니다.</p><div id="layoutPreview"></div>'+
+    '<div class="layout-controls"><label>행 <input id="layoutRows" type="number" min="1" max="6" value="1"></label><label>열 <input id="layoutCols" type="number" min="1" max="6" value="1"></label><button class="secondary" id="makeGrid">격자 적용</button></div>'+
+    '<p class="muted">칸을 선택하거나 끌어서 이동하세요. 겹치는 위치에는 놓을 수 없습니다.</p>'+
+    '<div id="layoutBoard" class="interior-board editing"></div>'+
+    '<div id="cellFields"></div><div class="layout-controls"><button class="secondary" id="splitX">좌우 분할</button><button class="secondary" id="splitY">상하 분할</button><button class="secondary" id="addCell">칸 추가</button></div>'+
+    '<button class="primary" id="saveLayout" style="margin-top:16px">배치 저장</button>');
+  const rowsEl=$('#layoutRows'),colsEl=$('#layoutCols');
+  function syncFields() {
+    const s=draft.find(x=>x.id===active);
+    $('#cellFields').innerHTML=s?'<label class="field">칸 이름<input id="cellName" maxlength="160" value="'+esc(s.name)+'"></label><label class="field">종류<select id="cellKind">'+['drawer','box','cabinet'].map(k=>option(k,kinds[k],s.kind)).join('')+'</select></label>':'';
+    if(s){$('#cellName').oninput=e=>{s.name=e.target.value};$('#cellKind').onchange=e=>{s.kind=e.target.value}}
+  }
+  function draw() {
+    const board=$('#layoutBoard');
+    board.innerHTML=draft.map(s=>'<button class="interior-cell '+(s.id===active?'chosen':'')+'" data-cell="'+esc(s.id)+'" style="'+cellStyle(s.cell)+'">'+esc(s.name)+'</button>').join('');
+    board.querySelectorAll('[data-cell]').forEach(el=>{
+      const s=draft.find(x=>x.id===el.dataset.cell);
+      let start=null, hover=null;
+      el.onpointerdown=e=>{if(e.button!==0)return;start={x:e.clientX,y:e.clientY,rect:{...s.cell}};el.setPointerCapture(e.pointerId)};
+      el.onpointermove=e=>{
+        if(!start)return;
+        const b=board.getBoundingClientRect(),r=start.rect;
+        const x=Math.max(0,Math.min(100-r.w,Math.round(r.x+(e.clientX-start.x)/b.width*100)));
+        const y=Math.max(0,Math.min(100-r.h,Math.round(r.y+(e.clientY-start.y)/b.height*100)));
+        const next={...r,x,y};
+        hover=draft.find(t=>t!==s&&overlaps(next,t.cell)&&x+r.w/2>=t.cell.x&&x+r.w/2<=t.cell.x+t.cell.w&&y+r.h/2>=t.cell.y&&y+r.h/2<=t.cell.y+t.cell.h)||null;
+        if(!draft.some(t=>t!==s&&overlaps(next,t.cell))){s.cell=next;el.style.left=x+'%';el.style.top=y+'%'}
+      };
+      el.onpointerup=()=>{
+        if(start&&hover&&Math.abs(start.rect.w-hover.cell.w)<.01&&Math.abs(start.rect.h-hover.cell.h)<.01){
+          const target={...hover.cell}, origin=start.rect;
+          if(!draft.some(t=>t!==s&&t!==hover&&(overlaps(target,t.cell)||overlaps(origin,t.cell)))){s.cell=target;hover.cell=origin}
+        }
+        start=null;hover=null;active=s.id;draw()
+      };
+      el.onpointercancel=()=>{if(start)s.cell=start.rect;start=null;hover=null;draw()};
+      el.onclick=()=>{if(active!==s.id){active=s.id;draw()}};
+    });
+    syncFields();
+  }
+  function fresh(r) {return {id:id(),parentId:sid,name:'칸 '+(draft.length+1),kind:'drawer',cell:r}}
+  $('#makeGrid').onclick=()=>{
+    rows=Math.max(1,Math.min(6,Math.floor(Number(rowsEl.value)||1)));
+    cols=Math.max(1,Math.min(6,Math.floor(Number(colsEl.value)||1)));
+    if(rows*cols<draft.length){toast('기존 칸보다 작은 격자는 적용할 수 없어요.');return}
+    if(draft.length&&!confirm('기존 칸을 순서대로 새 격자에 배치할까요?'))return;
+    const old=draft.slice();
+    draft=[];
+    for(let n=0;n<rows*cols;n++){const s=old[n]||fresh(gridRect(n,rows,cols));s.cell=gridRect(n,rows,cols);draft.push(s)}
+    active=draft[0].id;draw();
+  };
+  function split(axis) {
+    const s=draft.find(x=>x.id===active);if(!s){toast('먼저 칸을 만드세요.');return}
+    const r=s.cell, size=axis==='x'?'w':'h';
+    if(r[size]<10){toast('칸이 너무 작아요.');return}
+    const half={...r,[size]:r[size]/2,[axis]:r[axis]+r[size]/2};
+    s.cell={...r,[size]:r[size]/2};
+    const next=fresh(half);draft.push(next);active=next.id;draw();
+  }
+  $('#splitX').onclick=()=>split('x');$('#splitY').onclick=()=>split('y');
+  $('#addCell').onclick=()=>{
+    for(let y=0;y<=80;y+=5)for(let x=0;x<=80;x+=5){
+      const r={x,y,w:20,h:20};
+      if(!draft.some(s=>overlaps(r,s.cell))){const s=fresh(r);draft.push(s);active=s.id;draw();return}
+    }
+    toast('빈 공간이 없어요. 기존 칸을 분할하세요.');
+  };
+  $('#layoutPhoto').onchange=async e=>{
+    const file=e.target.files[0];if(!file)return;
+    const hint=$('#photoHint');hint.textContent='사진 분석 중…';
+    try{
+      const result=await estimateGrid(file);
+      if(!dlg.open||!hint.isConnected)return;
+      rowsEl.value=result.rows;colsEl.value=result.cols;preview=result.preview;
+      $('#layoutPreview').innerHTML='<img class="layout-photo" alt="분석한 가구 사진" src="'+preview+'">';
+      hint.textContent='직선 경계를 기준으로 '+result.rows+'행 '+result.cols+'열을 추정했어요. 숫자를 확인하고 격자 적용을 누르세요. 가려진 칸은 직접 추가하세요.';
+    }catch{hint.textContent='사진을 읽지 못했어요. 행과 열을 직접 입력하세요.'}
+  };
+  $('#saveLayout').onclick=()=>{
+    if(draft.some(s=>!s.name.trim())){toast('모든 칸의 이름을 입력하세요.');return}
+    for(const s of draft){const existing=space(s.id);if(existing)Object.assign(existing,{name:s.name.trim(),kind:s.kind,cell:s.cell});else data.spaces.push({...s,name:s.name.trim()})}
+    closeModal();save();render();toast('가구 배치를 저장했어요.');
+  };
+  draw();
+}
