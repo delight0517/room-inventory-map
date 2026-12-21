@@ -134,10 +134,10 @@ function spacesPage(){
       ${templateCard("box","보관함","상자와 파우치")}</div>`}
     <div class="actions"><button class="secondary" data-add="room">${icon("plus")} 방 추가</button><button class="secondary" data-nav="scan">${icon("scan")} QR 스캔</button></div>`;
 }
-function mapPage(){
+function editMapPage(){
   const rs=rooms();if(!rs.some(r=>r.id===roomId))roomId=rs[0]?.id||null;
   const fs=children(roomId).filter(s=>s.kind!=="room");
-  return `<div class="heading"><div><p class="eyebrow">FLOOR PLAN</p><h1>평면도</h1><p class="sub">방을 위에서 본 모습으로 가구 위치를 배치해요.</p></div><button class="primary" data-add="room">${icon("plus")} 방 추가</button></div><div class="actions"><button class="secondary" id="roomVision">${icon("camera")} 사진으로 방 초안</button></div>
+  return `<div class="heading"><div><p class="eyebrow">FLOOR PLAN</p><h1>평면도 편집</h1><p class="sub">방을 위에서 본 모습으로 가구 위치를 배치해요.</p></div><button class="primary" data-add="room">${icon("plus")} 방 추가</button></div><div class="actions"><button class="secondary" id="exitMapEdit">물건 지도 보기</button><button class="secondary" id="roomVision">${icon("camera")} 사진으로 방 초안</button></div>
     ${rs.length?`<div class="filters">${rs.map(r=>`<button class="pill ${r.id===roomId?"active":""}" data-room="${esc(r.id)}">${esc(r.name)}</button>`).join("")}</div>
       <div class="panel"><div class="section-head"><h2>${esc(space(roomId)?.name)}</h2><button class="secondary" data-add-child="${esc(roomId)}">${icon("plus")} 가구 추가</button></div>
       <div class="map-board" id="board">${fs.map((s,n)=>{let p=s.plan||{x:(n%3)*30+3,y:Math.floor(n/3)*22+4,w:24,h:17};return `<button class="map-furniture ${s.kind}" data-furn="${esc(s.id)}" style="left:${p.x}%;top:${p.y}%;width:${p.w}%;height:${p.h}%">${icon(s.kind)}<span>${esc(s.name)}</span></button>`}).join("")}</div>
@@ -158,8 +158,8 @@ function render(){
   renderNav();if(!loaded)return;
   $("#content").innerHTML=view==="map"?mapPage():view==="search"?searchPage():spacesPage();
   if(view==="search"){const el=$("#searchInput");el.addEventListener("input",e=>{query=e.target.value;renderResults()});$("#categoryFilter").onchange=e=>{categoryFilter=e.target.value;renderResults()};renderResults()}
-  if(view==="map")wireMap();
-  if(view==="map")$("#roomVision").onclick=openRoomVision;
+  if(view==="map" && mapEditing){wireMap();$("#roomVision").onclick=openRoomVision;$("#exitMapEdit").onclick=()=>{mapEditing=false;render()}}
+  else if(view==="map")wireExplorer();
 }
 function wireMap(){
   const board=$("#board");if(!board)return;

@@ -4,6 +4,7 @@ const assets = Object.fromEntries([
   ["/", ["text/html; charset=utf-8", read("public/index.html")]],
   ["/app.css", ["text/css; charset=utf-8", read("public/app.css")]],
   ["/app.js", ["text/javascript; charset=utf-8", read("public/app.js")]],
+  ["/map-inventory.js", ["text/javascript; charset=utf-8", read("public/map-inventory.js")]],
   ["/vision-worker.js", ["text/javascript; charset=utf-8", read("public/vision-worker.js")]],
   ["/qrcode.js", ["text/javascript; charset=utf-8", read("public/qrcode.js")]],
   ["/local-profiles.js", ["text/javascript; charset=utf-8", read("public/local-profiles.js")]],
