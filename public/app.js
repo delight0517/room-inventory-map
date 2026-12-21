@@ -123,7 +123,10 @@ function spacesPage(){
   }
   const all=data.spaces.filter(s=>s.kind!=="room");
   const filtered=filterId ? all.filter(s=>chain(s.id).some(c=>c.id===filterId)) : all.filter(s=>s.kind==="cabinet" || space(s.parentId)?.kind==="room" || !s.parentId);
-  return `<div class="heading"><div><p class="eyebrow">MY HOME INVENTORY</p><h1>수납공간</h1><p class="sub">옷장부터 작은 서랍까지, 물건의 자리를 기록해요.</p></div><button class="primary" data-add="cabinet">${icon("plus")} 공간 추가</button></div>
+  return `<div class="heading"><div><p class="eyebrow">MY HOME INVENTORY</p><h1>수납공간</h1><p class="sub">옷장부터 작은 서랍까지, 물건의 자리를 기록해요.</p></div></div>
+    <div class="room-actions"><button class="primary" data-add="room">${icon("plus")} 내 방 만들기</button>
+    <button class="secondary" data-photo-room>${icon("camera")} 사진으로 방 만들기</button>
+    <button class="secondary" data-add="cabinet">${icon("plus")} 공간 추가</button></div>
     <section class="hero"><div class="hero-copy"><p class="eyebrow">공간 지도</p><h2>어디에 뒀더라?</h2><p>방의 평면도에서 가구를 찾고, 서랍 안의 물건까지 확인하세요.</p><button class="secondary" data-nav="map">${icon("map")} 평면도 보기</button></div><div class="hero-art">${heroArt()}<span class="art-label">평면도 예시</span></div></section>
     <div class="section-head"><h2>내 수납공간</h2><small>${all.length}개 공간</small></div>
     ${rooms().length?`<div class="filters"><button class="pill ${!filterId?"active":""}" data-filter="">전체</button>${rooms().map(r=>`<button class="pill ${filterId===r.id?"active":""}" data-filter="${esc(r.id)}">${esc(r.name)}</button>`).join("")}</div>`:""}
@@ -141,7 +144,8 @@ function editMapPage(){
     ${rs.length?`<div class="filters">${rs.map(r=>`<button class="pill ${r.id===roomId?"active":""}" data-room="${esc(r.id)}">${esc(r.name)}</button>`).join("")}</div>
       <div class="panel"><div class="section-head"><h2>${esc(space(roomId)?.name)}</h2><button class="secondary" data-add-child="${esc(roomId)}">${icon("plus")} 가구 추가</button></div>
       <div class="map-board" id="board">${fs.map((s,n)=>{let p=s.plan||{x:(n%3)*30+3,y:Math.floor(n/3)*22+4,w:24,h:17};return `<button class="map-furniture ${s.kind}" data-furn="${esc(s.id)}" style="left:${p.x}%;top:${p.y}%;width:${p.w}%;height:${p.h}%">${icon(s.kind)}<span>${esc(s.name)}</span></button>`}).join("")}</div>
-      <p class="map-help">가구를 끌어서 위치를 바꾸세요. 짧게 누르면 안의 공간이 열려요. 크기는 공간 수정에서 바꿀 수 있어요.</p></div>`:
+      <p class="map-help">가구를 끌어서 위치를 바꾸세요. 아래에서 위치와 크기를 숫자로 조정할 수도 있어요.</p>
+      <div class="list map-adjust">${fs.map(s=>`<button class="list-row" data-edit-space="${esc(s.id)}"><span class="row-text">${esc(s.name)}</span><span>위치·크기 수정</span></button>`).join("")}</div></div>`:
       `<div class="panel"><h2>먼저 방을 추가해 주세요</h2><p class="sub">방을 만든 뒤 옷장과 가구를 평면도에 놓을 수 있어요.</p><button class="primary" data-add="room" style="margin-top:15px">${icon("plus")} 방 추가</button></div>`}`;
 }
 function searchPage(){
@@ -193,15 +197,18 @@ function parentOptions(chosen,exclude=null){
 function spaceForm(kind="cabinet",parentId=null,editId=null){
   const current=space(editId), k=current?.kind||kind, parent=current?.parentId??parentId??filterId??rooms()[0]?.id??"";
   const p=current?.plan||{w:24,h:17};
-  modal(current?"공간 수정":"공간 추가",`<form id="spaceForm">
-    <label class="field">공간 종류<select name="kind" ${current?"disabled":""}>${Object.entries(kinds).map(([v,l])=>option(v,l,k)).join("")}</select></label>
-    <label class="field">공간 이름<input name="name" required maxlength="160" placeholder="예: 침실 옷장" value="${esc(current?.name||"")}"></label>
+  const roomOnly=k==="room";
+  modal(current?"공간 수정":roomOnly?"내 방 만들기":"공간 추가",`<form id="spaceForm">
+    <label class="field" ${roomOnly?'hidden':''}>공간 종류<select name="kind" ${current?"disabled":""}>${Object.entries(kinds).map(([v,l])=>option(v,l,k)).join("")}</select></label>
+    <label class="field">${roomOnly?"방 이름":"공간 이름"}<input name="name" required maxlength="160" placeholder="${roomOnly?"예: 내 침실":"예: 침실 옷장"}" value="${esc(current?.name||"")}"></label>
     <div id="parentField"><label class="field">위치<select name="parent">${parentOptions(parent,editId)}</select></label>
     <label class="field" id="newRoomField">새 방 이름<input name="newRoom" maxlength="160" placeholder="예: 내 방"></label></div>
-    <div id="planField"><label class="field">평면도 가구 너비 (%)<input name="w" type="number" min="8" max="90" value="${p.w}"></label>
+    <div id="planField"><label class="field">왼쪽 위치 (%)<input name="x" type="number" min="0" max="92" value="${p.x??4}"></label>
+    <label class="field">위쪽 위치 (%)<input name="y" type="number" min="0" max="92" value="${p.y??4}"></label>
+    <label class="field">평면도 가구 너비 (%)<input name="w" type="number" min="8" max="90" value="${p.w}"></label>
     <label class="field">평면도 가구 깊이 (%)<input name="h" type="number" min="8" max="90" value="${p.h}"></label></div>
     <label class="field">연결할 QR 내용 (선택)<input name="qr" maxlength="1000" placeholder="스캔한 코드 또는 직접 입력" value="${esc(current?.qr||"")}"></label>
-    <button class="primary" type="submit">${current?"변경 저장":"공간 만들기"}</button>
+    <button class="primary" type="submit">${current?"변경 저장":roomOnly?"방 만들기":"공간 만들기"}</button>
     ${current?'<button type="button" class="danger" id="deleteSpace" style="margin-top:12px;width:100%">공간 삭제</button>':""}</form>`);
   const f=$("#spaceForm");
   function toggle(){
@@ -222,7 +229,7 @@ function spaceForm(kind="cabinet",parentId=null,editId=null){
       parentId=id();data.spaces.push({id:parentId,name:n,kind:"room",parentId:null});
     }
     const w=Math.max(8,Math.min(90,Number(fd.get("w"))||24)),h=Math.max(8,Math.min(90,Number(fd.get("h"))||17));
-    const plan={x:Math.min(current?.plan?.x??4,100-w),y:Math.min(current?.plan?.y??4,100-h),w,h};
+    const plan={x:Math.max(0,Math.min(Number(fd.get("x"))||0,100-w)),y:Math.max(0,Math.min(Number(fd.get("y"))||0,100-h)),w,h};
     if(current)Object.assign(current,{name,parentId,qr,plan});
     else data.spaces.push({id:id(),name,kind,parentId,qr,plan:{...plan,x:Math.min(100-w,4+(children(parentId).length%3)*29),y:Math.min(100-h,4+Math.floor(children(parentId).length/3)*20)}});
     closeModal();save();
@@ -337,6 +344,7 @@ function openScan(bind=null){
 document.addEventListener("click",e=>{
   const b=e.target.closest("button");if(!b||b.disabled)return;const d=b.dataset;
   if("close" in d){closeModal();return}
+  if("photoRoom" in d){openRoomVision();return}
   if(d.nav){navigate(d.nav);return}
   if(d.open){closeModalIfOpen();navigate("spaces",d.open);return}
   if("back" in d){navigate("spaces",d.back||null);return}
