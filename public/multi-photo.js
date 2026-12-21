@@ -3,7 +3,11 @@ openRoomVision = function () {
   modal('여러 사진으로 방 초안', `
     <p class="muted">사진은 이 기기에서 분석하며 저장하거나 서버로 보내지 않습니다. 처음에는 무료 모델 파일을 인터넷에서 받습니다. 사람, 문서 등 민감한 부분은 촬영 전에 가려 주세요.</p>
     <p class="muted">사진만으로 실제 깊이, 가려진 서랍, 정확한 치수를 알 수 없습니다. 평면 위치와 내부 칸은 추정값이므로 직접 확인하세요.</p>
-    <label class="field">대상 방<select id="multiRoom"><option value="">새 방 만들기</option>${rooms().map(r=>option(r.id,r.name,roomId)).join('')}</select></label>
+    <fieldset class="room-choice"><legend>사진을 연결할 방</legend>
+      <label><input type="radio" name="multiTarget" value="new" checked> 새 방 만들기</label>
+      <label><input type="radio" name="multiTarget" value="existing" ${rooms().length?'':'disabled'}> 기존 방 선택</label>
+    </fieldset>
+    <label class="field" id="multiExistingField" hidden>기존 방<select id="multiRoom"><option value="">방을 선택하세요</option>${rooms().map(r=>option(r.id,r.name,roomId)).join('')}</select></label>
     <label class="field">새 방 이름<input id="multiName" maxlength="160" value="내 방"></label>
     <label class="field">사진 여러 장 선택<input id="multiFiles" type="file" accept="image/*" multiple></label>
     <label class="field">카메라로 추가<input id="multiCamera" type="file" accept="image/*" capture="environment"></label>
@@ -12,7 +16,13 @@ openRoomVision = function () {
   const files=[]; let busy=false, worker=null, generation=0;
   const list=$('#multiList'), statusEl=$('#multiStatus'), review=$('#multiReview'), analyze=$('#multiAnalyze');
   const roomSelect=$('#multiRoom'), nameEl=$('#multiName');
-  const syncRoom=()=>{nameEl.disabled=!!roomSelect.value};roomSelect.onchange=()=>{syncRoom();review.innerHTML='';statusEl.textContent='대상 방을 변경했어요. 다시 분석하세요.'};syncRoom();
+  const targetMode=()=>document.querySelector('input[name="multiTarget"]:checked').value;
+  const syncRoom=()=>{const existing=targetMode()==='existing';$('#multiExistingField').hidden=!existing;
+    nameEl.closest('label').hidden=existing;nameEl.disabled=existing;roomSelect.disabled=!existing;
+    if(!existing)roomSelect.value='';};
+  const resetReview=()=>{syncRoom();review.innerHTML='';statusEl.textContent='대상 방을 변경했어요. 다시 분석하세요.'};
+  document.querySelectorAll('input[name="multiTarget"]').forEach(x=>x.onchange=resetReview);
+  roomSelect.onchange=resetReview;syncRoom();
   function showFiles(){
     list.innerHTML=files.map((f,n)=>`<div class="candidate">사진 ${n+1} · ${esc(f.name)} <button class="secondary" data-remove-photo="${n}">제거</button></div>`).join('');
     list.querySelectorAll('[data-remove-photo]').forEach(b=>b.onclick=()=>{files.splice(+b.dataset.removePhoto,1);showFiles()});
@@ -42,9 +52,12 @@ openRoomVision = function () {
     return {image,results,width:c.width,height:c.height};
   }
   analyze.onclick=async()=>{
+    if(targetMode()==='existing'&&!roomSelect.value){toast('기존 방을 선택하세요.');return}
+    if(targetMode()==='new'&&!nameEl.value.trim()){toast('새 방 이름을 입력하세요.');return}
     if(busy||!files.length){if(!files.length)toast('사진을 선택하세요.');return}
     busy=true;const token=++generation;
     const inputs=[$('#multiFiles'),$('#multiCamera'),analyze,roomSelect];
+    document.querySelectorAll('input[name="multiTarget"]').forEach(x=>x.disabled=true);
     inputs.forEach(x=>x.disabled=true);list.querySelectorAll('button').forEach(x=>x.disabled=true);
     review.innerHTML='';worker=new Worker('/vision-worker.js',{type:'module'});
     const furniture=[], cells=[], previews=[];
@@ -64,7 +77,7 @@ openRoomVision = function () {
       drawReview(furniture,cells,previews);
       statusEl.textContent='후보를 확인하세요. 같은 가구와 칸은 병합 대상으로 지정할 수 있습니다.';
     }catch(e){if(statusEl.isConnected)statusEl.textContent='분석 실패: 인터넷 연결과 기기 메모리를 확인하고 다시 시도하세요. '+e.message}
-    finally{worker?.terminate();worker=null;busy=false;inputs.forEach(x=>x.disabled=false);syncRoom();list.querySelectorAll('button').forEach(x=>x.disabled=false)}
+    finally{worker?.terminate();worker=null;busy=false;document.querySelectorAll('input[name="multiTarget"]').forEach(x=>x.disabled=x.value==='existing'&&!rooms().length);inputs.forEach(x=>x.disabled=false);syncRoom();list.querySelectorAll('button').forEach(x=>x.disabled=false)}
   };
   // Stop the model when the dialog is dismissed.
   const observer=new MutationObserver(()=>{if(!statusEl.isConnected){generation++;worker?.terminate();observer.disconnect()}});

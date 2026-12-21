@@ -1,0 +1,1 @@
+document.getElementById('copy').addEventListener('click',async()=>{const url=new URL('/about',location.origin).href;try{await navigator.clipboard.writeText(url);document.getElementById('status').textContent='소개 링크를 복사했어요.'}catch{document.getElementById('status').textContent=url}});

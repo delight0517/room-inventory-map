@@ -10,8 +10,9 @@ const derive=promisify(scrypt);
 const publicUrl=new URL(process.env.PUBLIC_URL || "http://localhost:8080");
 const port=Number(process.env.PORT || 8080), host=process.env.HOST || "127.0.0.1";
 const directory=resolve(process.env.DATA_DIR || "./data");
-mkdirSync(directory,{recursive:true});
-const db=new DatabaseSync(resolve(directory,"inventory.sqlite"));
+const memory=process.env.INVENTORY_TEST_MEMORY==="1";
+if(!memory)mkdirSync(directory,{recursive:true});
+const db=new DatabaseSync(memory?":memory:":resolve(directory,"inventory.sqlite"));
 db.exec(readFileSync(new URL("../drizzle/0000_inventory.sql",import.meta.url),"utf8"));
 db.exec(`
   PRAGMA journal_mode=WAL;
@@ -89,7 +90,7 @@ http.createServer(async(req,res)=>{
       if(token)db.prepare("DELETE FROM sessions WHERE hash=?").run(digest(token));
       redirect(res,"/login",{"set-cookie":"room_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"});return;
     }
-    if (req.method==="GET" && ["/","/app.css","/app.js","/jsQR.js","/qrcode.js","/local-profiles.js"].includes(path)) {
+    if (["GET","HEAD"].includes(req.method) && ["/","/about","/about.css","/about.js","/app.css","/app.js","/jsQR.js","/qrcode.js","/local-profiles.js","/map-inventory.js","/multi-photo.js","/vision-worker.js"].includes(path)) {
       const response=await worker.fetch(new Request(url),{DB,BUCKET});
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));return;
     }

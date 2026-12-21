@@ -598,7 +598,7 @@ function welcomePage() {
   $("#content").innerHTML=`<div class="heading"><div><p class="eyebrow">MY HOME INVENTORY</p><h1>내 방 정리 시작하기</h1><p class="sub">무료 프로필을 만들고 방과 가구를 기록하세요.</p></div></div>
     <div class="panel"><h2>이 기기에 무료 프로필 만들기</h2><p class="sub">암호로 보호된 기록을 이 브라우저에 저장합니다. 다른 기기로 옮기려면 암호화 파일을 내보내세요.</p>
     <div class="actions"><button class="primary" id="createProfile">프로필 만들기</button><button class="secondary" id="unlockProfile">기존 프로필 열기</button></div></div>
-    <div class="panel" style="margin-top:16px"><h2>계정으로 동기화</h2><p class="sub">ChatGPT 계정으로 로그인하면 같은 계정의 기기에서 기록을 불러옵니다.</p>
+    <div class="panel" style="margin-top:16px"><h2>계정으로 동기화</h2><p class="sub">ChatGPT 계정으로 로그인하면 같은 계정의 기기에서 기록을 불러옵니다. 계정이 없다면 로그인 화면에서 ChatGPT 계정을 만들어 주세요. 가입과 계정 관리는 ChatGPT에서 진행합니다.</p>
     <div class="actions"><a class="secondary" href="/signin-with-chatgpt?return_to=%2F" target="_top">로그인·계정 만들기</a></div></div>`;
   $("#createProfile").onclick=()=>profileForm(true);
   $("#unlockProfile").onclick=()=>profileForm(false);
