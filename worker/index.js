@@ -12,6 +12,11 @@ function validState(d) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const publicAsset = assets[url.pathname];
+    if (publicAsset && (request.method === "GET" || request.method === "HEAD"))
+      return new Response(request.method === "HEAD" ? null : publicAsset[1], {
+        headers:{"content-type":publicAsset[0],"cache-control":"no-cache","x-content-type-options":"nosniff","referrer-policy":"same-origin"}
+      });
     const user = request.headers.get("oai-authenticated-user-id");
     const email = request.headers.get("oai-authenticated-user-email");
     if (!user || !email) {

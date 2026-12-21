@@ -4,9 +4,11 @@ const assets = Object.fromEntries([
   ["/", ["text/html; charset=utf-8", read("public/index.html")]],
   ["/app.css", ["text/css; charset=utf-8", read("public/app.css")]],
   ["/app.js", ["text/javascript; charset=utf-8", read("public/app.js")]],
+  ["/qrcode.js", ["text/javascript; charset=utf-8", read("public/qrcode.js")]],
+  ["/local-profiles.js", ["text/javascript; charset=utf-8", read("public/local-profiles.js")]],
   ["/jsQR.js", ["text/javascript; charset=utf-8", read("public/jsQR.js")]]
 ]);
-const server = read("worker/index.js").replace("/*ASSETS*/null", JSON.stringify(assets));
+const server = read("worker/index.js").replace("/*ASSETS*/null", () => JSON.stringify(assets));
 mkdirSync("dist/server", {recursive:true});
 mkdirSync("dist/.openai", {recursive:true});
 writeFileSync("dist/server/index.js", server);

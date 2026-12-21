@@ -47,11 +47,14 @@ async function save() {
   while(dirty){
     dirty=false;status("저장 중");
     try{
-      const r=await api("/api/state",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({revision,data})});
-      revision=r.revision;
+      if(LocalProfiles.active)await LocalProfiles.save(data);
+      else {
+        const r=await api("/api/state",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({revision,data})});
+        revision=r.revision;
+      }
     }catch(e){dirty=true;failed=true;conflict=e.status===409;status("저장 실패");toast(e.message);break}
   }
-  saving=false;if(!failed)status("계정에 저장됨");
+  saving=false;if(!failed)status(LocalProfiles.active?"기기에 저장됨":"계정에 저장됨");
 }
 function navigate(next, id=null){
   if(next==="scan"){openScan();return}
@@ -91,8 +94,9 @@ function card(s){
   return `<button class="space-card" data-open="${esc(s.id)}"><div class="card-art ${s.kind}">${art(s.kind)}</div><div class="card-body"><span class="tag">${kinds[s.kind]}</span><strong>${esc(s.name)}</strong><p>${esc(placePath(s.parentId)||"내 공간")} · 물건 ${count}개${sub?" · 하위 공간 "+sub+"개":""}</p></div></button>`;
 }
 function rowItem(i){
-  return `<button class="list-row" data-item="${esc(i.id)}"><span class="thumb">${i.photo?'<img alt="" src="/api/photo/'+esc(i.photo)+'">':icon("item")}</span><span class="row-text"><strong>${esc(i.name)}</strong><small>${esc(placePath(i.spaceId)||"위치 없음")}${i.note?" · "+esc(i.note):""}</small></span>${icon("edit",18)}</button>`;
+  return `<button class="list-row" data-item="${esc(i.id)}"><span class="thumb">${i.photo?'<img alt="" src="'+esc(photoSrc(i.photo))+'">':icon("item")}</span><span class="row-text"><strong>${esc(i.name)}</strong><small>${esc(placePath(i.spaceId)||"위치 없음")}${i.note?" · "+esc(i.note):""}</small></span>${icon("edit",18)}</button>`;
 }
+function photoSrc(pid){return LocalProfiles.active?(data.photos?.[pid]||""):"/api/photo/"+encodeURIComponent(pid)}
 function templateCard(kind,title,desc){
   return `<button class="space-card" data-add="${kind}"><div class="card-art ${kind}">${art(kind)}</div><div class="card-body"><strong>${title}</strong><p>${desc}</p></div></button>`;
 }
@@ -109,7 +113,7 @@ function spacesPage(){
     const s=space(selected), kids=children(s.id), contents=items(s.id);
     return `<button class="back" data-back="${esc(s.parentId||"")}">${icon("back")} 상위 공간</button>
       <div class="heading"><div><p class="eyebrow">${esc(placePath(s.id))}</p><h1>${esc(s.name)}</h1><p class="sub">${kinds[s.kind]}의 수납 기록</p></div><button class="secondary" data-edit-space="${esc(s.id)}">${icon("edit")} 수정</button></div>
-      <div class="actions"><button class="primary" data-add-child="${esc(s.id)}">${icon("plus")} 하위 공간</button><button class="secondary" data-add-item="${esc(s.id)}">${icon("plus")} 물건 등록</button><button class="secondary" data-bind="${esc(s.id)}">${icon("scan")} QR 연결</button></div>
+      <div class="actions"><button class="primary" data-add-child="${esc(s.id)}">${icon("plus")} 하위 공간</button><button class="secondary" data-add-item="${esc(s.id)}">${icon("plus")} 물건 등록</button><button class="secondary" data-bind="${esc(s.id)}">${icon("scan")} QR 연결</button><button class="secondary" data-qr="${esc(s.id)}">${icon("scan")} QR 만들기·인쇄</button></div>
       ${s.kind!=="room"?`<div class="section-head"><h2>가구 내부</h2><button class="secondary" data-layout="${esc(s.id)}">칸 배치 편집</button></div>${interiorView(s.id)}`:""}
       ${locationPreview(s)}
       <div class="section-head"><h2>하위 수납공간</h2></div><div class="cards">${kids.map(card).join("")||'<p class="empty-note">서랍이나 보관함을 추가해 보세요.</p>'}</div>
@@ -218,7 +222,9 @@ function spaceForm(kind="cabinet",parentId=null,editId=null){
     const plan={x:Math.min(current?.plan?.x??4,100-w),y:Math.min(current?.plan?.y??4,100-h),w,h};
     if(current)Object.assign(current,{name,parentId,qr,plan});
     else data.spaces.push({id:id(),name,kind,parentId,qr,plan:{...plan,x:Math.min(100-w,4+(children(parentId).length%3)*29),y:Math.min(100-h,4+Math.floor(children(parentId).length/3)*20)}});
-    closeModal();save();render();toast(current?"공간을 수정했어요.":"공간을 추가했어요.");
+    closeModal();save();
+    if(!current&&kind==="room")navigate("spaces",data.spaces.at(-1).id);else render();
+    toast(current?"공간을 수정했어요.":"공간을 추가했어요.");
   });
   if(current)$("#deleteSpace").onclick=()=>{
     const ids=new Set(data.spaces.filter(s=>chain(s.id).some(c=>c.id===editId)).map(s=>s.id));
@@ -241,7 +247,7 @@ function itemForm(itemId=null,spaceId=null){
     <label class="field">물건 이름<input name="name" required maxlength="160" placeholder="예: 휴대폰 충전기" value="${esc(current?.name||"")}"></label>
     <label class="field">보관 위치<select name="space" required>${option("","위치를 선택하세요",chosen)}${data.spaces.map(s=>option(s.id,placePath(s.id),chosen)).join("")}</select></label>
     <label class="field">메모·검색어<textarea name="note" maxlength="1000" placeholder="색상, 종류 등">${esc(current?.note||"")}</textarea></label>
-    ${current?.photo?`<img src="/api/photo/${esc(current.photo)}" alt="물건 사진" style="max-width:100%;max-height:140px;border-radius:10px">`:""}
+    ${current?.photo?`<img src="${esc(photoSrc(current.photo))}" alt="물건 사진" style="max-width:100%;max-height:140px;border-radius:10px">`:""}
     <label class="field">사진 (선택)<input name="photo" type="file" accept="image/*"></label>
     <button class="primary" type="submit">물건 저장</button>
     ${current?'<button type="button" class="danger" id="deleteItem" style="margin-top:12px;width:100%">물건 삭제</button>':""}</form>`);
@@ -254,7 +260,13 @@ function itemForm(itemId=null,spaceId=null){
     try{
       let photo=current?.photo||"";
       const file=fd.get("photo");
-      if(file?.size){const blob=await photoBlob(file);const r=await api("/api/photo",{method:"POST",headers:{"content-type":"image/jpeg"},body:blob});photo=r.id}
+      if(file?.size){
+        const blob=await photoBlob(file);
+        if(LocalProfiles.active){
+          photo=id();data.photos||={};
+          data.photos[photo]=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});
+        }else{const r=await api("/api/photo",{method:"POST",headers:{"content-type":"image/jpeg"},body:blob});photo=r.id}
+      }
       const record={name,spaceId:target,note:String(fd.get("note")).trim(),photo};
       if(current)Object.assign(current,record);else data.items.push({id:id(),...record});
       closeModal();save();render();toast("물건을 저장했어요.");
@@ -275,6 +287,8 @@ function handleCode(raw,mode){
     if(data.spaces.some(x=>x.qr===code&&x.id!==s.id)){toast("이미 다른 공간에 연결된 QR이에요.");return}
     s.qr=code;closeModal();save();render();toast("QR을 공간에 연결했어요.");return;
   }
+  const linked=spaceFromUrl(code);
+  if(linked){closeModal();navigate("spaces",linked.id);toast("연결된 공간을 열었어요.");return}
   const match=data.spaces.find(s=>s.qr===code);
   if(match){closeModal();navigate("spaces",match.id);toast("연결된 공간을 열었어요.");return}
   modal("새 QR 연결",`<p class="muted">등록되지 않은 QR이에요. 연결할 공간을 선택해 주세요.</p>
@@ -331,14 +345,16 @@ document.addEventListener("click",e=>{
   if(d.item){itemForm(d.item);return}
   if(d.bind){openScan(d.bind);return}
   if(d.layout){openLayout(d.layout);return}
+  if(d.qr){qrPrintForm(d.qr);return}
 });
 function closeModalIfOpen(){if(dlg.open)closeModal()}
 async function init(){
   $("#brandIcon").innerHTML=icon("home",26);renderNav();
   try{
     const r=await api("/api/state");data=r.data;revision=r.revision;loaded=true;
-    $("#account").textContent=r.user;status("계정 연결됨");render();
+    $("#account").textContent=r.user;status("계정 연결됨");render();openLinkedSpace();
   }catch(e){
+    if(e.status===401){welcomePage();return}
     status("연결 실패");$("#content").innerHTML=`<div class="panel"><h2>공간을 불러오지 못했어요</h2><p class="sub">${esc(e.message)}</p><button class="primary" id="retry" style="margin-top:14px">다시 시도</button><p class="sub"><a href="/signin-with-chatgpt?return_to=%2F" target="_top">로그인</a></p></div>`;
     $("#retry").onclick=init;
   }
@@ -357,7 +373,7 @@ $("#sync").parentElement.onclick=()=>{
       try{const r=await api("/api/state");data=r.data;revision=r.revision;dirty=false;failed=false;conflict=false;status("계정에 저장됨");closeModal();navigate("spaces")}catch(e){toast(e.message)}};
   }else if(confirm("저장에 실패한 변경사항을 다시 저장할까요?"))save();
 };
-$("#accountBtn").onclick=()=>modal("내 계정",`<p class="muted">현재 로그인한 계정</p><p style="overflow-wrap:anywhere;margin:9px 0 18px">${esc($("#account").textContent)}</p><a class="secondary" href="/signout-with-chatgpt?return_to=%2F" target="_top">로그아웃</a>`);
+$("#accountBtn").onclick=()=>accountPanel();
 window.addEventListener("beforeunload",e=>{if(dirty||saving){e.preventDefault();e.returnValue=""}});
 init();
 
@@ -501,4 +517,99 @@ function openLayout(sid) {
     closeModal();save();render();toast('가구 배치를 저장했어요.');
   };
   draw();
+}
+
+function welcomePage() {
+  loaded=false;status("시작하기");$("#account").textContent="프로필 선택";
+  $("#content").innerHTML=`<div class="heading"><div><p class="eyebrow">MY HOME INVENTORY</p><h1>내 방 정리 시작하기</h1><p class="sub">무료 프로필을 만들고 방과 가구를 기록하세요.</p></div></div>
+    <div class="panel"><h2>이 기기에 무료 프로필 만들기</h2><p class="sub">암호로 보호된 기록을 이 브라우저에 저장합니다. 다른 기기로 옮기려면 암호화 파일을 내보내세요.</p>
+    <div class="actions"><button class="primary" id="createProfile">프로필 만들기</button><button class="secondary" id="unlockProfile">기존 프로필 열기</button></div></div>
+    <div class="panel" style="margin-top:16px"><h2>계정으로 동기화</h2><p class="sub">ChatGPT 계정으로 로그인하면 같은 계정의 기기에서 기록을 불러옵니다.</p>
+    <div class="actions"><a class="secondary" href="/signin-with-chatgpt?return_to=%2F" target="_top">로그인·계정 만들기</a></div></div>`;
+  $("#createProfile").onclick=()=>profileForm(true);
+  $("#unlockProfile").onclick=()=>profileForm(false);
+}
+function activateProfile(d) {
+  data=d;data.spaces||=[];data.items||=[];loaded=true;dirty=false;failed=false;conflict=false;
+  $("#account").textContent=LocalProfiles.name;status("기기에 저장됨");closeModal();navigate("spaces");openLinkedSpace();
+  if(!data.spaces.length)spaceForm("room");
+}
+async function profileForm(create) {
+  let profiles=[];
+  try{profiles=await LocalProfiles.list()}catch{toast("브라우저 저장소를 열 수 없어요.");return}
+  modal(create?"무료 프로필 만들기":"프로필 열기",`<p class="muted">프로필은 이 브라우저에 암호화해 저장합니다. 암호를 잊으면 복구할 수 없습니다.</p>
+    <form id="profileForm">
+      ${create?'<label class="field">프로필 이름<input name="name" required maxlength="80" autocomplete="nickname"></label>':
+      `<label class="field">프로필 선택<select name="profile" required>${option("","선택하세요","")}${profiles.map(p=>option(p.id,p.name,"")).join("")}</select></label>`}
+      <label class="field">암호<input name="password" type="password" required minlength="8" autocomplete="${create?"new-password":"current-password"}"></label>
+      ${create?'<label class="field">암호 확인<input name="confirm" type="password" required minlength="8" autocomplete="new-password"></label>':""}
+      <button class="primary" type="submit">${create?"프로필 만들기":"잠금 해제"}</button>
+    </form>
+    <div class="actions"><button class="secondary" id="profileMode">${create?"기존 프로필 열기":"새 프로필 만들기"}</button></div>
+    <label class="field">암호화 프로필 파일 가져오기<input type="file" id="importProfile" accept=".json,application/json"></label>`);
+  $("#profileMode").onclick=()=>profileForm(!create);
+  $("#importProfile").onchange=async e=>{
+    const file=e.target.files[0];if(!file)return;
+    try{await LocalProfiles.importFile(file);toast("프로필 파일을 가져왔어요.");profileForm(false)}catch(err){toast(err.message)}
+  };
+  $("#profileForm").onsubmit=async e=>{
+    e.preventDefault();const f=new FormData(e.target),password=String(f.get("password"));
+    if(create&&password!==f.get("confirm")){toast("암호가 일치하지 않아요.");return}
+    const button=e.target.querySelector("button");button.disabled=true;
+    try{
+      const d=create?await LocalProfiles.create(String(f.get("name")).trim(),password):await LocalProfiles.unlock(f.get("profile"),password);
+      activateProfile(d);
+    }catch(err){toast(err.message)}finally{button.disabled=false}
+  };
+}
+function accountPanel() {
+  if(!loaded){profileForm(false);return}
+  const local=LocalProfiles.active;
+  modal("내 계정",`<p class="muted">${local?"기기별 암호화 프로필":"동기화 계정"}</p>
+    <p style="overflow-wrap:anywhere;margin:9px 0 18px">${esc($("#account").textContent)}</p>
+    ${local?'<div class="actions"><button class="secondary" id="exportProfile">암호화 파일 내보내기</button><button class="secondary" id="lockProfile">잠그고 계정 전환</button></div>':
+    '<a class="secondary" href="/signout-with-chatgpt?return_to=%2F" target="_top">로그아웃</a>'}
+    ${!local?'<div class="actions"><button class="secondary" id="deviceProfile">기기별 프로필 사용</button></div>':""}`);
+  if(local){
+    $("#exportProfile").onclick=async()=>{if(dirty||saving){toast("저장이 끝난 후 내보내세요.");return}await LocalProfiles.exportFile()};
+    $("#lockProfile").onclick=()=>{if(dirty||saving){toast("저장 상태를 확인하세요.");return}LocalProfiles.lock();location.reload()};
+  }else $("#deviceProfile").onclick=()=>{if(dirty||saving){toast("저장 상태를 확인하세요.");return}profileForm(false)};
+}
+function spaceFromUrl(value) {
+  try{
+    const u=new URL(value);
+    if(u.origin!==location.origin||u.pathname!==location.pathname||!u.hash.startsWith("#space="))return null;
+    return space(decodeURIComponent(u.hash.slice(7)))||null;
+  }catch{return null}
+}
+function openLinkedSpace() {
+  const s=spaceFromUrl(location.href);
+  if(s){navigate("spaces",s.id);history.replaceState(null,"",location.pathname+location.search)}
+}
+function qrPrintForm(sid) {
+  const s=space(sid);if(!s)return;
+  const url=new URL(location.pathname,location.origin);url.hash="space="+encodeURIComponent(sid);
+  let svg;
+  try{const qr=qrcode(0,"M");qr.addData(url.href);qr.make();svg=qr.createSvgTag({cellSize:4,margin:16,scalable:true})}
+  catch{toast("QR을 만들지 못했어요.");return}
+  modal("전용 QR 만들기·인쇄",`<p class="muted">${esc(placePath(sid))}</p>
+    <div class="qr-preview">${svg}</div>
+    <div class="layout-controls"><label>QR 크기 (mm)<input id="qrSize" type="number" min="15" max="100" value="30"></label>
+    <label>장수<input id="qrCopies" type="number" min="1" max="50" value="1"></label></div>
+    <p class="muted">크기에는 흰 여백이 포함됩니다. 인쇄 설정에서 배율 100%를 선택하세요. 작은 QR은 먼저 시험 인쇄하세요.</p>
+    <div class="actions"><button class="primary" id="printQr">종이에 인쇄</button><button class="secondary" id="downloadQr">SVG 저장</button></div>
+    <p class="muted">QR을 열려면 해당 공간이 있는 계정 또는 기기 프로필에 로그인해야 합니다.</p>`);
+  $("#printQr").onclick=()=>{
+    const mm=Number($("#qrSize").value),count=Number($("#qrCopies").value);
+    if(!Number.isInteger(mm)||mm<15||mm>100||!Number.isInteger(count)||count<1||count>50){toast("크기와 장수를 확인하세요.");return}
+    const sheet=document.createElement("div");sheet.id="qrPrintSheet";
+    sheet.style.setProperty("--qr-mm",mm+"mm");
+    sheet.innerHTML=Array.from({length:count},()=>'<div class="qr-label">'+svg+'<span>'+esc(s.name)+'</span></div>').join("");
+    document.body.append(sheet);
+    try{window.print()}finally{sheet.remove()}
+  };
+  $("#downloadQr").onclick=()=>{
+    const u=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"})),a=document.createElement("a");
+    a.href=u;a.download="room-qr.svg";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
+  };
 }

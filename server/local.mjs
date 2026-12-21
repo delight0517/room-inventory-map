@@ -89,7 +89,12 @@ http.createServer(async(req,res)=>{
       if(token)db.prepare("DELETE FROM sessions WHERE hash=?").run(digest(token));
       redirect(res,"/login",{"set-cookie":"room_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"});return;
     }
+    if (req.method==="GET" && ["/","/app.css","/app.js","/jsQR.js","/qrcode.js","/local-profiles.js"].includes(path)) {
+      const response=await worker.fetch(new Request(url),{DB,BUCKET});
+      res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));return;
+    }
     const user=session(req);
+    if(!user && path.startsWith("/api/")){res.writeHead(401,{"content-type":"application/json"});res.end(JSON.stringify({error:"로그인이 필요합니다."}));return}
     if(!user){redirect(res,"/login");return}
     const headers=new Headers();
     for(const [k,v] of Object.entries(req.headers))if(typeof v==="string"&&!k.startsWith("oai-authenticated-"))headers.set(k,v);

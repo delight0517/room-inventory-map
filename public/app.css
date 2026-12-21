@@ -46,3 +46,14 @@ dialog{border:1px solid var(--line);border-radius:22px;padding:0;max-width:min(4
 .layout-controls label {display:flex;align-items:center;gap:5px}
 .layout-controls input {width:65px;padding:8px;border:1px solid #a4b6a7;border-radius:8px}
 .layout-photo {max-width:100%;max-height:160px;object-fit:contain;border-radius:8px}
+.qr-preview {width:180px;max-width:100%;margin:12px auto;background:white}
+.qr-preview svg {display:block;width:100%;height:auto}
+#qrPrintSheet {display:none}
+@media print {
+  @page {margin:10mm}
+  body > * {display:none!important}
+  body > #qrPrintSheet {display:flex!important;flex-wrap:wrap;align-items:flex-start;gap:3mm;background:white;color:black}
+  #qrPrintSheet .qr-label {width:var(--qr-mm);display:flex;flex-direction:column;align-items:center;break-inside:avoid;font:9pt sans-serif;text-align:center}
+  #qrPrintSheet svg {display:block;width:var(--qr-mm);height:var(--qr-mm)}
+  #qrPrintSheet span {max-width:var(--qr-mm);overflow-wrap:anywhere}
+}
