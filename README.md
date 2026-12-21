@@ -72,3 +72,17 @@ PUBLIC_URL=https://inventory.example.com HOST=127.0.0.1 PORT=8080 DATA_DIR=./dat
 ## 라이선스
 
 앱 코드는 MIT 라이선스입니다. 포함된 jsQR 1.4.0은 Apache License 2.0이며 라이선스 전문은 `public/jsQR-LICENSE.txt`에 있습니다.
+
+## 코드 수정과 리메이크
+
+MIT 라이선스에 따라 코드를 복사하고 수정하거나 배포할 수 있습니다. 저작권 및 라이선스 문구를 함께 유지하세요. 포함된 외부 코드의 라이선스도 각 파일에서 확인하세요.
+
+1. GitHub에서 Fork를 누르거나 저장소를 복제합니다.
+2. Node.js 22.13 이상을 설치하고 저장소 폴더에서 `npm run build`, `npm start`를 실행합니다.
+3. 브라우저에서 http://localhost:8080 을 열어 로컬 계정을 만듭니다.
+
+화면은 `public/index.html`과 `public/app.css`, 주요 동작은 `public/app.js`에서 수정합니다. 평면도와 물건 이동은 `public/map-inventory.js`, 다중 사진 검토와 병합은 `public/multi-photo.js`, AI 분석은 `public/vision-worker.js`에 있습니다. 소개 화면은 `public/about.*`에 있습니다.
+
+계정별 API는 `worker/index.js`, 독립 실행 서버는 `server/local.mjs`에 있습니다. 수정 후 빌드하고 서버를 다시 시작하세요. 운영 데이터와 비밀번호는 저장소에 올리지 마세요. 기존 Sites 프로젝트의 계정, 개인 기록, 배포 권한은 소스 복제로 이전되지 않습니다.
+
+평면도 편집에서 여러 사진을 선택하고 새 방 또는 기존 방을 지정할 수 있습니다. 가구와 내부 칸 후보를 확인하고 중복 후보의 병합 대상을 선택한 뒤 저장하세요. 실제 깊이와 가려진 구조는 직접 확인해야 합니다.
