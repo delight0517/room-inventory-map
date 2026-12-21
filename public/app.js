@@ -19,6 +19,8 @@ const icon = (name,size=22) => `<svg width="${size}" height="${size}" viewBox="0
 const kinds = {room:"방",cabinet:"옷장·가구",drawer:"서랍·선반",box:"보관함"};
 const nav = [["spaces","수납공간","storage"],["map","평면도","map"],["search","물건 검색","search"],["scan","QR 스캔","scan"]];
 let data={spaces:[],items:[]}, revision=0, view="spaces", selected=null, roomId=null, filterId=null, query="", loaded=false, dirty=false, saving=false, failed=false, conflict=false;
+let categoryFilter="";
+const categoryOf=i=>String(i.category||"미분류").trim()||"미분류";
 let scanStream=null, scanFrame=0, scanMode=null, scanEpoch=0;
 const id=()=>crypto.randomUUID();
 const space=id=>data.spaces.find(s=>s.id===id);
@@ -94,7 +96,7 @@ function card(s){
   return `<button class="space-card" data-open="${esc(s.id)}"><div class="card-art ${s.kind}">${art(s.kind)}</div><div class="card-body"><span class="tag">${kinds[s.kind]}</span><strong>${esc(s.name)}</strong><p>${esc(placePath(s.parentId)||"내 공간")} · 물건 ${count}개${sub?" · 하위 공간 "+sub+"개":""}</p></div></button>`;
 }
 function rowItem(i){
-  return `<button class="list-row" data-item="${esc(i.id)}"><span class="thumb">${i.photo?'<img alt="" src="'+esc(photoSrc(i.photo))+'">':icon("item")}</span><span class="row-text"><strong>${esc(i.name)}</strong><small>${esc(placePath(i.spaceId)||"위치 없음")}${i.note?" · "+esc(i.note):""}</small></span>${icon("edit",18)}</button>`;
+  return `<button class="list-row" data-item="${esc(i.id)}"><span class="thumb">${i.photo?'<img alt="" src="'+esc(photoSrc(i.photo))+'">':icon("item")}</span><span class="row-text"><strong>${esc(i.name)}</strong><small><span class="category-tag">${esc(categoryOf(i))}</span> ${esc(placePath(i.spaceId)||"위치 없음")}${i.note?" · "+esc(i.note):""}</small></span>${icon("edit",18)}</button>`;
 }
 function photoSrc(pid){return LocalProfiles.active?(data.photos?.[pid]||""):"/api/photo/"+encodeURIComponent(pid)}
 function templateCard(kind,title,desc){
@@ -135,7 +137,7 @@ function spacesPage(){
 function mapPage(){
   const rs=rooms();if(!rs.some(r=>r.id===roomId))roomId=rs[0]?.id||null;
   const fs=children(roomId).filter(s=>s.kind!=="room");
-  return `<div class="heading"><div><p class="eyebrow">FLOOR PLAN</p><h1>평면도</h1><p class="sub">방을 위에서 본 모습으로 가구 위치를 배치해요.</p></div><button class="primary" data-add="room">${icon("plus")} 방 추가</button></div>
+  return `<div class="heading"><div><p class="eyebrow">FLOOR PLAN</p><h1>평면도</h1><p class="sub">방을 위에서 본 모습으로 가구 위치를 배치해요.</p></div><button class="primary" data-add="room">${icon("plus")} 방 추가</button></div><div class="actions"><button class="secondary" id="roomVision">${icon("camera")} 사진으로 방 초안</button></div>
     ${rs.length?`<div class="filters">${rs.map(r=>`<button class="pill ${r.id===roomId?"active":""}" data-room="${esc(r.id)}">${esc(r.name)}</button>`).join("")}</div>
       <div class="panel"><div class="section-head"><h2>${esc(space(roomId)?.name)}</h2><button class="secondary" data-add-child="${esc(roomId)}">${icon("plus")} 가구 추가</button></div>
       <div class="map-board" id="board">${fs.map((s,n)=>{let p=s.plan||{x:(n%3)*30+3,y:Math.floor(n/3)*22+4,w:24,h:17};return `<button class="map-furniture ${s.kind}" data-furn="${esc(s.id)}" style="left:${p.x}%;top:${p.y}%;width:${p.w}%;height:${p.h}%">${icon(s.kind)}<span>${esc(s.name)}</span></button>`}).join("")}</div>
@@ -144,10 +146,10 @@ function mapPage(){
 }
 function searchPage(){
   return `<div class="heading"><div><p class="eyebrow">FIND YOUR ITEMS</p><h1>물건 검색</h1><p class="sub">이름이나 수납공간으로 물건을 찾아요.</p></div></div>
-    <label class="searchbox">${icon("search")}<input id="searchInput" type="search" placeholder="예: 충전기, 겨울옷, 책상" value="${esc(query)}" autocomplete="off"></label><div id="results"></div>`;
+    <label class="searchbox">${icon("search")}<input id="searchInput" type="search" placeholder="예: 충전기, 속옷, 책상" value="${esc(query)}" autocomplete="off"></label><label class="field">장르<select id="categoryFilter">${option("","전체 장르",categoryFilter)}${[...new Set(data.items.map(categoryOf))].sort().map(c=>option(c,c,categoryFilter)).join("")}</select></label><div id="results"></div>`;
 }
 function renderResults(){
-  const q=query.trim().toLocaleLowerCase("ko"), matches=data.items.filter(i=>[i.name,i.note,placePath(i.spaceId)].join(" ").toLocaleLowerCase("ko").includes(q));
+  const q=query.trim().toLocaleLowerCase("ko"), matches=data.items.filter(i=>(!categoryFilter||categoryOf(i)===categoryFilter)&&[i.name,categoryOf(i),i.note,placePath(i.spaceId)].join(" ").toLocaleLowerCase("ko").includes(q));
   const sp=q?data.spaces.filter(s=>placePath(s.id).toLocaleLowerCase("ko").includes(q)):[];
   $("#results").innerHTML=`<div class="section-head"><h2>${q?"검색 결과":"전체 물건"}</h2><small>${matches.length}개</small></div><div class="list">${matches.map(rowItem).join("")||'<p class="empty-note">찾는 물건이 없어요.</p>'}</div>
     ${sp.length?`<div class="section-head" style="margin-top:22px"><h2>수납공간</h2></div><div class="list">${sp.map(s=>`<button class="list-row" data-open="${esc(s.id)}"><span class="thumb">${icon(s.kind)}</span><span class="row-text"><strong>${esc(s.name)}</strong><small>${esc(placePath(s.id))}</small></span></button>`).join("")}</div>`:""}`;
@@ -155,8 +157,9 @@ function renderResults(){
 function render(){
   renderNav();if(!loaded)return;
   $("#content").innerHTML=view==="map"?mapPage():view==="search"?searchPage():spacesPage();
-  if(view==="search"){const el=$("#searchInput");el.addEventListener("input",e=>{query=e.target.value;renderResults()});renderResults()}
+  if(view==="search"){const el=$("#searchInput");el.addEventListener("input",e=>{query=e.target.value;renderResults()});$("#categoryFilter").onchange=e=>{categoryFilter=e.target.value;renderResults()};renderResults()}
   if(view==="map")wireMap();
+  if(view==="map")$("#roomVision").onclick=openRoomVision;
 }
 function wireMap(){
   const board=$("#board");if(!board)return;
@@ -245,6 +248,8 @@ function itemForm(itemId=null,spaceId=null){
   modal(current?"물건 수정":"물건 등록",`<form id="itemForm">
     ${current?'<button type="button" class="secondary" id="itemLocation">보관 위치 보기</button>':""}
     <label class="field">물건 이름<input name="name" required maxlength="160" placeholder="예: 휴대폰 충전기" value="${esc(current?.name||"")}"></label>
+    <label class="field">장르<input name="category" list="categoryNames" maxlength="80" placeholder="예: 속옷" value="${esc(current?.category||"")}"></label>
+    <datalist id="categoryNames">${[...new Set(data.items.map(categoryOf).filter(c=>c!=="미분류"))].map(c=>`<option value="${esc(c)}"></option>`).join("")}</datalist>
     <label class="field">보관 위치<select name="space" required>${option("","위치를 선택하세요",chosen)}${data.spaces.map(s=>option(s.id,placePath(s.id),chosen)).join("")}</select></label>
     <label class="field">메모·검색어<textarea name="note" maxlength="1000" placeholder="색상, 종류 등">${esc(current?.note||"")}</textarea></label>
     ${current?.photo?`<img src="${esc(photoSrc(current.photo))}" alt="물건 사진" style="max-width:100%;max-height:140px;border-radius:10px">`:""}
@@ -267,7 +272,7 @@ function itemForm(itemId=null,spaceId=null){
           data.photos[photo]=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});
         }else{const r=await api("/api/photo",{method:"POST",headers:{"content-type":"image/jpeg"},body:blob});photo=r.id}
       }
-      const record={name,spaceId:target,note:String(fd.get("note")).trim(),photo};
+      const record={name,category:String(fd.get("category")||"").trim()||"미분류",spaceId:target,note:String(fd.get("note")).trim(),photo};
       if(current)Object.assign(current,record);else data.items.push({id:id(),...record});
       closeModal();save();render();toast("물건을 저장했어요.");
     }catch(err){toast(err.message)}finally{submit.disabled=false}
@@ -392,11 +397,67 @@ function cellStyle(r) {
 function interiorView(sid) {
   const cells=interiorCells(sid);
   if(!cells.length)return '<p class="empty-note">칸 배치 편집에서 선반과 서랍을 만들 수 있어요.</p>';
-  return '<div class="interior-board">'+cells.map(s=>'<button class="interior-cell" style="'+cellStyle(s.cell)+'" data-open="'+esc(s.id)+'"><strong>'+esc(s.name)+'</strong><small>'+esc(kinds[s.kind])+' · 물건 '+items(s.id).length+'개</small></button>').join('')+'</div>';
+  return '<div class="interior-board">'+cells.map((s,n)=>'<button class="interior-cell" style="'+cellStyle(s.cell)+'" data-open="'+esc(s.id)+'" aria-label="'+esc(s.name)+'"><strong>'+(n+1)+'</strong></button>').join('')+'</div><div class="cell-legend">'+cells.map((s,n)=>'<button class="list-row" data-open="'+esc(s.id)+'"><span class="cell-number">'+(n+1)+'</span><span class="row-text"><strong>'+esc(s.name)+'</strong><small>'+esc(kinds[s.kind])+' · 물건 '+items(s.id).length+'개</small></span></button>').join('')+'</div>';
 }
 function overlaps(a,b) {
   const e=0.01;
   return a.x<b.x+b.w-e&&a.x+a.w>b.x+e&&a.y<b.y+b.h-e&&a.y+a.h>b.y+e;
+}
+const furnitureLabels={'wardrobe':'옷장','cabinet':'수납장','desk':'책상','shelf':'선반','bed':'침대','table':'테이블','sofa':'소파','chair':'의자'};
+const cellLabels={'drawer':'서랍','shelf':'선반','storage bin':'보관함','compartment':'수납칸'};
+async function detectPhoto(file,labels,onStatus){
+  const bitmap=await createImageBitmap(file), scale=Math.min(1,1024/Math.max(bitmap.width,bitmap.height));
+  const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+  canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+  const image=canvas.toDataURL('image/jpeg',.85), worker=new Worker('/vision-worker.js',{type:'module'});
+  return new Promise((resolve,reject)=>{
+    const finish=()=>{clearTimeout(timer);worker.terminate()};
+    const timer=setTimeout(()=>{finish();reject(Error('AI 분석 시간이 초과됐어요.'))},300000);
+    worker.onmessage=({data:d})=>{if(d.type==='status')onStatus(d.text);else if(d.type==='result'){finish();resolve({image,width:canvas.width,height:canvas.height,results:d.results})}else if(d.type==='error'){finish();reject(Error(d.text))}};
+    worker.onerror=()=>{finish();reject(Error('AI 모델을 불러오지 못했어요.'))};
+    worker.postMessage({image,labels:Object.keys(labels)});
+  });
+}
+function detectionRect(box,w,h){
+  const x=Math.max(0,Math.min(99,box.xmin/w*100)),y=Math.max(0,Math.min(99,box.ymin/h*100));
+  return {x,y,w:Math.max(1,Math.min(100-x,(box.xmax-box.xmin)/w*100)),h:Math.max(1,Math.min(100-y,(box.ymax-box.ymin)/h*100))};
+}
+function photoNotice(){return '무료 AI 모델을 처음 사용할 때 인터넷으로 모델 파일을 내려받습니다. 사진은 기기에서 분석합니다. 가려진 구조와 실제 평면 깊이는 확인할 수 없습니다.'}
+function openRoomVision(){
+  modal('사진으로 방 초안',`<p class="muted">${photoNotice()}</p><label class="field">방 이름<input id="visionRoomName" maxlength="160" value="내 방"></label>
+    <label class="field">사진 선택<input id="roomPhoto" type="file" accept="image/*"></label><label class="field">카메라로 촬영<input id="roomCamera" type="file" accept="image/*" capture="environment"></label>
+    <p class="muted" id="roomHint">사진을 선택하면 가구 후보를 찾습니다.</p><div id="roomCandidates"></div>`);
+  async function analyze(e){
+    const file=e.target.files[0];if(!file)return;
+    const hint=$('#roomHint'), target=$('#roomCandidates');target.innerHTML='';
+    const inputs=[$('#roomPhoto'),$('#roomCamera')];inputs.forEach(x=>x.disabled=true);
+    try{
+      const r=await detectPhoto(file,furnitureLabels,t=>{if(hint.isConnected)hint.textContent=t});
+      if(!hint.isConnected)return;
+      const found=r.results.filter(x=>furnitureLabels[x.label]&&x.score>=.12).slice(0,20);
+      hint.textContent=found.length?'후보 이름과 평면 위치를 확인하세요. 좌표는 사진에서 옮긴 초기값입니다.':'가구를 찾지 못했어요. 다른 각도에서 촬영해 보세요.';
+      target.innerHTML='<img class="vision-photo" alt="분석한 방 사진" src="'+r.image+'">'+found.map((x,n)=>{
+        const b=detectionRect(x.box,r.width,r.height);
+        return `<div class="candidate"><label><input type="checkbox" checked> 가구 ${n+1} · ${Math.round(x.score*100)}%</label><label class="field">이름<input class="candidate-name" maxlength="160" value="${esc(furnitureLabels[x.label])}"></label><div class="candidate-coords">${['x','y','w','h'].map((k,j)=>`<label>${['왼쪽','위','너비','깊이'][j]} %<input data-coord="${k}" type="number" min="${j<2?0:8}" max="90" value="${Math.max(j<2?0:8,Math.min(90,Math.round(b[k])))}"></label>`).join('')}</div></div>`;
+      }).join('')+'<button class="primary" id="applyRoomVision">선택한 방과 가구 만들기</button>';
+      $('#applyRoomVision').onclick=()=>{
+        const name=$('#visionRoomName').value.trim();if(!name){toast('방 이름을 입력하세요.');return}
+        const records=[];
+        for(const el of target.querySelectorAll('.candidate')){
+          if(!el.querySelector('[type=checkbox]').checked)continue;
+          const label=el.querySelector('.candidate-name').value.trim(),p={};
+          el.querySelectorAll('[data-coord]').forEach(i=>p[i.dataset.coord]=Number(i.value));
+          if(!label||p.x<0||p.y<0||p.w<8||p.h<8||p.x+p.w>100||p.y+p.h>100){toast('이름과 평면 좌표를 확인하세요.');return}
+          records.push({name:label,plan:p});
+        }
+        const rid=id();data.spaces.push({id:rid,name,kind:'room',parentId:null});
+        records.forEach(r=>data.spaces.push({id:id(),parentId:rid,kind:'cabinet',...r}));
+        roomId=rid;closeModal();save();navigate('map');toast('방 초안을 만들었어요. 평면도에서 위치를 조정하세요.');
+      };
+    }catch{if(hint.isConnected)hint.textContent='AI 분석에 실패했어요. 인터넷 연결과 기기 메모리를 확인하고 다시 시도하세요.'}
+    finally{inputs.forEach(x=>x.disabled=false)}
+  }
+  $('#roomPhoto').onchange=analyze;$('#roomCamera').onchange=analyze;
 }
 // Estimate repeated straight boundaries from image gradients, entirely on device.
 async function estimateGrid(file) {
@@ -432,8 +493,8 @@ function openLayout(sid) {
   let draft=interiorCells(sid).map(s=>({...s,cell:{...s.cell}}));
   let active=draft[0]?.id||null, preview='', rows=1,cols=1;
   modal('가구 칸 배치 편집', '<p class="muted">'+esc(parent.name)+' 내부를 편집하세요. 변경사항은 저장할 때 적용됩니다.</p>'+
-    '<label class="field">가구 내부 사진으로 초안 만들기<input id="layoutPhoto" type="file" accept="image/*"></label>'+
-    '<p class="muted" id="photoHint">사진은 이 기기에서만 분석합니다. 가려진 칸은 확인할 수 없습니다.</p><div id="layoutPreview"></div>'+
+    '<label class="field">가구 내부 사진으로 초안 만들기<input id="layoutPhoto" type="file" accept="image/*"></label><label class="field">카메라로 촬영<input id="layoutCamera" type="file" accept="image/*" capture="environment"></label>'+
+    '<p class="muted" id="photoHint">'+photoNotice()+'</p><div id="layoutPreview"></div>'+
     '<div class="layout-controls"><label>행 <input id="layoutRows" type="number" min="1" max="6" value="1"></label><label>열 <input id="layoutCols" type="number" min="1" max="6" value="1"></label><button class="secondary" id="makeGrid">격자 적용</button></div>'+
     '<p class="muted">칸을 선택하거나 끌어서 이동하세요. 겹치는 위치에는 놓을 수 없습니다.</p>'+
     '<div id="layoutBoard" class="interior-board editing"></div>'+
@@ -447,7 +508,7 @@ function openLayout(sid) {
   }
   function draw() {
     const board=$('#layoutBoard');
-    board.innerHTML=draft.map(s=>'<button class="interior-cell '+(s.id===active?'chosen':'')+'" data-cell="'+esc(s.id)+'" style="'+cellStyle(s.cell)+'">'+esc(s.name)+'</button>').join('');
+    board.innerHTML=draft.map((s,n)=>'<button class="interior-cell '+(s.id===active?'chosen':'')+'" data-cell="'+esc(s.id)+'" style="'+cellStyle(s.cell)+'" aria-label="'+esc(s.name)+'">'+(n+1)+'</button>').join('');
     board.querySelectorAll('[data-cell]').forEach(el=>{
       const s=draft.find(x=>x.id===el.dataset.cell);
       let start=null, hover=null;
@@ -500,17 +561,30 @@ function openLayout(sid) {
     }
     toast('빈 공간이 없어요. 기존 칸을 분할하세요.');
   };
-  $('#layoutPhoto').onchange=async e=>{
+  async function analyzeLayout(e){
     const file=e.target.files[0];if(!file)return;
     const hint=$('#photoHint');hint.textContent='사진 분석 중…';
+    const inputs=[$('#layoutPhoto'),$('#layoutCamera')];inputs.forEach(x=>x.disabled=true);
     try{
-      const result=await estimateGrid(file);
+      const result=await detectPhoto(file,cellLabels,t=>{if(hint.isConnected)hint.textContent=t});
       if(!dlg.open||!hint.isConnected)return;
-      rowsEl.value=result.rows;colsEl.value=result.cols;preview=result.preview;
-      $('#layoutPreview').innerHTML='<img class="layout-photo" alt="분석한 가구 사진" src="'+preview+'">';
-      hint.textContent='직선 경계를 기준으로 '+result.rows+'행 '+result.cols+'열을 추정했어요. 숫자를 확인하고 격자 적용을 누르세요. 가려진 칸은 직접 추가하세요.';
-    }catch{hint.textContent='사진을 읽지 못했어요. 행과 열을 직접 입력하세요.'}
-  };
+      const proposals=[];
+      for(const x of result.results){
+        if(!cellLabels[x.label]||x.score<.12)continue;
+        const rect=detectionRect(x.box,result.width,result.height);
+        if(rect.w<5||rect.h<5||[...draft.map(s=>s.cell),...proposals.map(p=>p.cell)].some(r=>overlaps(r,rect)))continue;
+        proposals.push({cell:rect,name:cellLabels[x.label],kind:x.label==='storage bin'?'box':'drawer',score:x.score});
+      }
+      const target=$('#layoutPreview');target.innerHTML='<img class="layout-photo" alt="분석한 가구 사진" src="'+result.image+'">'+proposals.map((p,n)=>`<label class="candidate"><input type="checkbox" checked data-proposal="${n}"> ${esc(p.name)} · ${Math.round(p.score*100)}%</label>`).join('')+(proposals.length?'<button class="secondary" id="addProposals">선택한 칸 초안에 추가</button>':'');
+      hint.textContent=proposals.length?'사진에서 찾은 칸입니다. 기존 칸과 겹치는 후보는 제외했습니다. 추가 후 위치를 조정하세요.':'추가할 칸을 찾지 못했어요. 열린 서랍을 가까이 촬영하거나 직접 편집하세요.';
+      if(proposals.length)$('#addProposals').onclick=()=>{
+        target.querySelectorAll('[data-proposal]:checked').forEach(el=>{const p=proposals[Number(el.dataset.proposal)];draft.push({id:id(),parentId:sid,name:p.name,kind:p.kind,cell:p.cell});active=draft.at(-1).id});
+        target.innerHTML='';draw();hint.textContent='선택한 칸을 초안에 추가했어요. 배치 저장으로 적용하세요.';
+      };
+    }catch{if(hint.isConnected)hint.textContent='AI 분석에 실패했어요. 인터넷 연결과 기기 메모리를 확인하세요.'}
+    finally{inputs.forEach(x=>x.disabled=false)}
+  }
+  $('#layoutPhoto').onchange=analyzeLayout;$('#layoutCamera').onchange=analyzeLayout;
   $('#saveLayout').onclick=()=>{
     if(draft.some(s=>!s.name.trim())){toast('모든 칸의 이름을 입력하세요.');return}
     for(const s of draft){const existing=space(s.id);if(existing)Object.assign(existing,{name:s.name.trim(),kind:s.kind,cell:s.cell});else data.spaces.push({...s,name:s.name.trim()})}
