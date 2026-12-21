@@ -1,0 +1,15 @@
+import { readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
+const read = path => readFileSync(path, "utf8");
+const assets = Object.fromEntries([
+  ["/", ["text/html; charset=utf-8", read("public/index.html")]],
+  ["/app.css", ["text/css; charset=utf-8", read("public/app.css")]],
+  ["/app.js", ["text/javascript; charset=utf-8", read("public/app.js")]],
+  ["/jsQR.js", ["text/javascript; charset=utf-8", read("public/jsQR.js")]]
+]);
+const server = read("worker/index.js").replace("/*ASSETS*/null", JSON.stringify(assets));
+mkdirSync("dist/server", {recursive:true});
+mkdirSync("dist/.openai", {recursive:true});
+writeFileSync("dist/server/index.js", server);
+try { cpSync(".openai/hosting.json", "dist/.openai/hosting.json"); }
+catch (error) { if (error.code !== "ENOENT") throw error; }
+cpSync("drizzle", "dist/drizzle", {recursive:true});

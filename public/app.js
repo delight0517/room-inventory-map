@@ -1,0 +1,360 @@
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const paths = {
+  home:'<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
+  storage:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 12h16M9 7h6M9 16h6"/>',
+  map:'<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/>',
+  search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  scan:'<path d="M3 9V5a2 2 0 0 1 2-2h4M15 3h4a2 2 0 0 1 2 2v4M21 15v4a2 2 0 0 1-2 2h-4M9 21H5a2 2 0 0 1-2-2v-4M3 12h18"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>', close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  box:'<path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10M7 5l10 4"/>',
+  cabinet:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 3v18M9 11v3M15 11v3"/>',
+  drawer:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M9 8h6M9 16h6"/>',
+  room:'<path d="M3 3h18v18h-7v-5H8v5H3z"/>',
+  back:'<path d="m14 6-6 6 6 6"/>', edit:'<path d="m4 20 4-1 12-12-3-3L5 16zM14 7l3 3"/>',
+  camera:'<path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="3"/>',
+  item:'<path d="M5 5h14v15H5zM8 9h8M8 13h8M8 17h5"/>'
+};
+const icon = (name,size=22) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.box}</svg>`;
+const kinds = {room:"방",cabinet:"옷장·가구",drawer:"서랍·선반",box:"보관함"};
+const nav = [["spaces","수납공간","storage"],["map","평면도","map"],["search","물건 검색","search"],["scan","QR 스캔","scan"]];
+let data={spaces:[],items:[]}, revision=0, view="spaces", selected=null, roomId=null, filterId=null, query="", loaded=false, dirty=false, saving=false, failed=false, conflict=false;
+let scanStream=null, scanFrame=0, scanMode=null, scanEpoch=0;
+const id=()=>crypto.randomUUID();
+const space=id=>data.spaces.find(s=>s.id===id);
+const children=id=>data.spaces.filter(s=>s.parentId===id);
+const items=id=>data.items.filter(i=>i.spaceId===id);
+const rooms=()=>data.spaces.filter(s=>s.kind==="room");
+function chain(id) {
+  let result=[], seen=new Set(), s=space(id);
+  while(s&&!seen.has(s.id)){seen.add(s.id);result.unshift(s);s=space(s.parentId)}
+  return result;
+}
+const placePath=id=>chain(id).map(s=>s.name).join(" · ");
+function toast(message) {
+  const t=$("#toast");t.textContent=message;t.classList.add("show");
+  clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.remove("show"),3500);
+}
+async function api(path,options={}) {
+  const r=await fetch(path,{credentials:"same-origin",...options});
+  let d;try{d=await r.json()}catch{throw Error("로그인 상태를 확인하세요.")}
+  if(!r.ok){const e=Error(d.error||"요청에 실패했어요.");e.status=r.status;throw e}return d;
+}
+function status(message){$("#sync").textContent=message}
+async function save() {
+  dirty=true;if(saving)return;
+  saving=true;failed=false;
+  while(dirty){
+    dirty=false;status("저장 중");
+    try{
+      const r=await api("/api/state",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({revision,data})});
+      revision=r.revision;
+    }catch(e){dirty=true;failed=true;conflict=e.status===409;status("저장 실패");toast(e.message);break}
+  }
+  saving=false;if(!failed)status("계정에 저장됨");
+}
+function navigate(next, id=null){
+  if(next==="scan"){openScan();return}
+  view=next;selected=id;query="";render();window.scrollTo({top:0,behavior:"smooth"});
+}
+function renderNav(){
+  const html=nav.map(([v,label,ic])=>`<button class="nav-btn ${view===v?"active":""}" data-nav="${v}">${icon(ic)}<span>${label}</span></button>`).join("");
+  $("#nav").innerHTML=html;$("#mobileNav").innerHTML=html;
+  $("#crumb").textContent=nav.find(n=>n[0]===view)?.[1]||"수납공간";
+}
+function heroArt(){
+  return `<svg viewBox="0 0 380 205" role="img" aria-label="방과 가구의 예시 평면도">
+    <g transform="translate(29 17)">
+      <path d="M15 10H315V166H190M145 166H15V10" fill="#f7faf1" stroke="#55725b" stroke-width="6" stroke-linejoin="round"/>
+      <path d="M145 166v-40a40 40 0 0 1 40 40" fill="none" stroke="#91a892" stroke-width="2"/>
+      <rect x="25" y="20" width="76" height="47" rx="4" fill="#c4d8bd" stroke="#688369" stroke-width="2"/>
+      <path d="M50 20v47M76 20v47" stroke="#688369" stroke-width="2"/>
+      <rect x="28" y="92" width="77" height="61" rx="5" fill="#e5d8b9" stroke="#9c8968" stroke-width="2"/>
+      <rect x="33" y="96" width="67" height="16" rx="3" fill="#f5edd8" stroke="#b5a17f"/>
+      <rect x="218" y="23" width="83" height="32" rx="4" fill="#c2d9d9" stroke="#698b88" stroke-width="2"/>
+      <path d="M233 56v9h35v-9" fill="none" stroke="#698b88" stroke-width="2"/>
+      <rect x="269" y="111" width="32" height="40" rx="3" fill="#c4d8bd" stroke="#688369" stroke-width="2"/>
+      <circle cx="170" cy="83" r="13" fill="#2d704d"/><path d="M164 83h12m-6-6v12" stroke="white" stroke-width="2" stroke-linecap="round"/>
+    </g></svg>`;
+}
+function art(kind){
+  const base='<ellipse cx="60" cy="81" rx="40" ry="6" fill="#203e3015"/>';
+  let shapes="";
+  if(kind==="cabinet") shapes=`<path d="m32 19 45-8 15 8-45 9z" fill="#c3d6ba" stroke="#64816a" stroke-width="2"/><path d="M32 19v55l15 8V28z" fill="#9ab495" stroke="#64816a" stroke-width="2"/><path d="m47 28 45-9v54l-45 9z" fill="#d4e3c9" stroke="#64816a" stroke-width="2"/><path d="M69 24v54m-5-28v9m10-12v9" stroke="#64816a" stroke-width="2" stroke-linecap="round"/>`;
+  else if(kind==="drawer") shapes=`<path d="m25 38 49-12 23 11-49 13z" fill="#eddbb5" stroke="#997c50" stroke-width="2"/><path d="M25 38v32l23 12V50z" fill="#c4a77a" stroke="#997c50" stroke-width="2"/><path d="m48 50 49-13v32L48 82z" fill="#dfc79d" stroke="#997c50" stroke-width="2"/><path d="m48 66 49-13m-32 1 15-4m-15 19 15-4" stroke="#997c50" stroke-width="2" stroke-linecap="round"/>`;
+  else if(kind==="room") shapes=`<path d="m19 43 46-22 36 19-46 24z" fill="#d2d1e8" stroke="#777b99" stroke-width="2"/><path d="M19 43V24l46-22v19m0 0V2l36 19v19" fill="#e4e2f1" stroke="#777b99" stroke-width="2"/><path d="m19 43 36 21 46-24" fill="none" stroke="#777b99" stroke-width="2"/>`;
+  else shapes=`<path d="m23 36 46-14 28 14-47 16z" fill="#d6e4e8" stroke="#66828b" stroke-width="2"/><path d="M23 36v31l27 15V52z" fill="#9fbcc6" stroke="#66828b" stroke-width="2"/><path d="m50 52 47-16v30L50 82z" fill="#bfd4dc" stroke="#66828b" stroke-width="2"/><path d="m65 47 1 10 14-5V42" fill="#edf4f5" stroke="#66828b" stroke-width="2"/>`;
+  return `<svg viewBox="0 0 120 94" aria-hidden="true">${base}${shapes}</svg>`;
+}
+function card(s){
+  const count=items(s.id).length, sub=children(s.id).length;
+  return `<button class="space-card" data-open="${esc(s.id)}"><div class="card-art ${s.kind}">${art(s.kind)}</div><div class="card-body"><span class="tag">${kinds[s.kind]}</span><strong>${esc(s.name)}</strong><p>${esc(placePath(s.parentId)||"내 공간")} · 물건 ${count}개${sub?" · 하위 공간 "+sub+"개":""}</p></div></button>`;
+}
+function rowItem(i){
+  return `<button class="list-row" data-item="${esc(i.id)}"><span class="thumb">${i.photo?'<img alt="" src="/api/photo/'+esc(i.photo)+'">':icon("item")}</span><span class="row-text"><strong>${esc(i.name)}</strong><small>${esc(placePath(i.spaceId)||"위치 없음")}${i.note?" · "+esc(i.note):""}</small></span>${icon("edit",18)}</button>`;
+}
+function templateCard(kind,title,desc){
+  return `<button class="space-card" data-add="${kind}"><div class="card-art ${kind}">${art(kind)}</div><div class="card-body"><strong>${title}</strong><p>${desc}</p></div></button>`;
+}
+function locationPreview(s){
+  const path=chain(s.id),r=path.find(x=>x.kind==="room");if(!r||s.kind==="room")return "";
+  const first=path[1]?.id, furniture=children(r.id);
+  return `<button class="location-preview" data-locate="${esc(r.id)}"><span class="mini-board" aria-hidden="true">${furniture.map((f,n)=>{
+    const p=f.plan||{x:(n%3)*30+3,y:Math.floor(n/3)*22+4,w:24,h:17};
+    return `<i class="${f.id===first?"current":""}" style="left:${p.x}%;top:${p.y}%;width:${p.w}%;height:${p.h}%"></i>`;
+  }).join("")}</span><span><strong>평면도에서 위치 보기</strong><small>${esc(r.name)} · ${esc(path[1]?.name||"")}</small></span></button>`;
+}
+function spacesPage(){
+  if(selected && space(selected)){
+    const s=space(selected), kids=children(s.id), contents=items(s.id);
+    return `<button class="back" data-back="${esc(s.parentId||"")}">${icon("back")} 상위 공간</button>
+      <div class="heading"><div><p class="eyebrow">${esc(placePath(s.id))}</p><h1>${esc(s.name)}</h1><p class="sub">${kinds[s.kind]}의 수납 기록</p></div><button class="secondary" data-edit-space="${esc(s.id)}">${icon("edit")} 수정</button></div>
+      <div class="actions"><button class="primary" data-add-child="${esc(s.id)}">${icon("plus")} 하위 공간</button><button class="secondary" data-add-item="${esc(s.id)}">${icon("plus")} 물건 등록</button><button class="secondary" data-bind="${esc(s.id)}">${icon("scan")} QR 연결</button></div>
+      ${locationPreview(s)}
+      <div class="section-head"><h2>하위 수납공간</h2></div><div class="cards">${kids.map(card).join("")||'<p class="empty-note">서랍이나 보관함을 추가해 보세요.</p>'}</div>
+      <div class="section-head" style="margin-top:26px"><h2>이 공간의 물건</h2><small>${contents.length}개</small></div><div class="list">${contents.map(rowItem).join("")||'<p class="empty-note">아직 등록한 물건이 없어요.</p>'}</div>`;
+  }
+  const all=data.spaces.filter(s=>s.kind!=="room");
+  const filtered=filterId ? all.filter(s=>chain(s.id).some(c=>c.id===filterId)) : all.filter(s=>s.kind==="cabinet" || space(s.parentId)?.kind==="room" || !s.parentId);
+  return `<div class="heading"><div><p class="eyebrow">MY HOME INVENTORY</p><h1>수납공간</h1><p class="sub">옷장부터 작은 서랍까지, 물건의 자리를 기록해요.</p></div><button class="primary" data-add="cabinet">${icon("plus")} 공간 추가</button></div>
+    <section class="hero"><div class="hero-copy"><p class="eyebrow">공간 지도</p><h2>어디에 뒀더라?</h2><p>방의 평면도에서 가구를 찾고, 서랍 안의 물건까지 확인하세요.</p><button class="secondary" data-nav="map">${icon("map")} 평면도 보기</button></div><div class="hero-art">${heroArt()}<span class="art-label">평면도 예시</span></div></section>
+    <div class="section-head"><h2>내 수납공간</h2><small>${all.length}개 공간</small></div>
+    ${rooms().length?`<div class="filters"><button class="pill ${!filterId?"active":""}" data-filter="">전체</button>${rooms().map(r=>`<button class="pill ${filterId===r.id?"active":""}" data-filter="${esc(r.id)}">${esc(r.name)}</button>`).join("")}</div>`:""}
+    ${filtered.length?`<div class="cards">${filtered.map(card).join("")}</div>`:
+      `<p class="empty-note">아직 등록된 수납공간이 없어요. 아래에서 종류를 골라 첫 공간을 만들어 보세요.</p><div class="cards">
+      ${templateCard("cabinet","옷장·가구","옷장, 책상, 수납장")}
+      ${templateCard("drawer","서랍·선반","가구 안의 작은 공간")}
+      ${templateCard("box","보관함","상자와 파우치")}</div>`}
+    <div class="actions"><button class="secondary" data-add="room">${icon("plus")} 방 추가</button><button class="secondary" data-nav="scan">${icon("scan")} QR 스캔</button></div>`;
+}
+function mapPage(){
+  const rs=rooms();if(!rs.some(r=>r.id===roomId))roomId=rs[0]?.id||null;
+  const fs=children(roomId).filter(s=>s.kind!=="room");
+  return `<div class="heading"><div><p class="eyebrow">FLOOR PLAN</p><h1>평면도</h1><p class="sub">방을 위에서 본 모습으로 가구 위치를 배치해요.</p></div><button class="primary" data-add="room">${icon("plus")} 방 추가</button></div>
+    ${rs.length?`<div class="filters">${rs.map(r=>`<button class="pill ${r.id===roomId?"active":""}" data-room="${esc(r.id)}">${esc(r.name)}</button>`).join("")}</div>
+      <div class="panel"><div class="section-head"><h2>${esc(space(roomId)?.name)}</h2><button class="secondary" data-add-child="${esc(roomId)}">${icon("plus")} 가구 추가</button></div>
+      <div class="map-board" id="board">${fs.map((s,n)=>{let p=s.plan||{x:(n%3)*30+3,y:Math.floor(n/3)*22+4,w:24,h:17};return `<button class="map-furniture ${s.kind}" data-furn="${esc(s.id)}" style="left:${p.x}%;top:${p.y}%;width:${p.w}%;height:${p.h}%">${icon(s.kind)}<span>${esc(s.name)}</span></button>`}).join("")}</div>
+      <p class="map-help">가구를 끌어서 위치를 바꾸세요. 짧게 누르면 안의 공간이 열려요. 크기는 공간 수정에서 바꿀 수 있어요.</p></div>`:
+      `<div class="panel"><h2>먼저 방을 추가해 주세요</h2><p class="sub">방을 만든 뒤 옷장과 가구를 평면도에 놓을 수 있어요.</p><button class="primary" data-add="room" style="margin-top:15px">${icon("plus")} 방 추가</button></div>`}`;
+}
+function searchPage(){
+  return `<div class="heading"><div><p class="eyebrow">FIND YOUR ITEMS</p><h1>물건 검색</h1><p class="sub">이름이나 수납공간으로 물건을 찾아요.</p></div></div>
+    <label class="searchbox">${icon("search")}<input id="searchInput" type="search" placeholder="예: 충전기, 겨울옷, 책상" value="${esc(query)}" autocomplete="off"></label><div id="results"></div>`;
+}
+function renderResults(){
+  const q=query.trim().toLocaleLowerCase("ko"), matches=data.items.filter(i=>[i.name,i.note,placePath(i.spaceId)].join(" ").toLocaleLowerCase("ko").includes(q));
+  const sp=q?data.spaces.filter(s=>placePath(s.id).toLocaleLowerCase("ko").includes(q)):[];
+  $("#results").innerHTML=`<div class="section-head"><h2>${q?"검색 결과":"전체 물건"}</h2><small>${matches.length}개</small></div><div class="list">${matches.map(rowItem).join("")||'<p class="empty-note">찾는 물건이 없어요.</p>'}</div>
+    ${sp.length?`<div class="section-head" style="margin-top:22px"><h2>수납공간</h2></div><div class="list">${sp.map(s=>`<button class="list-row" data-open="${esc(s.id)}"><span class="thumb">${icon(s.kind)}</span><span class="row-text"><strong>${esc(s.name)}</strong><small>${esc(placePath(s.id))}</small></span></button>`).join("")}</div>`:""}`;
+}
+function render(){
+  renderNav();if(!loaded)return;
+  $("#content").innerHTML=view==="map"?mapPage():view==="search"?searchPage():spacesPage();
+  if(view==="search"){const el=$("#searchInput");el.addEventListener("input",e=>{query=e.target.value;renderResults()});renderResults()}
+  if(view==="map")wireMap();
+}
+function wireMap(){
+  const board=$("#board");if(!board)return;
+  board.querySelectorAll("[data-furn]").forEach(el=>{
+    let start=null, moved=false;
+    el.addEventListener("pointerdown",e=>{const b=board.getBoundingClientRect(),r=el.getBoundingClientRect();start={x:e.clientX,y:e.clientY,left:(r.left-b.left)/b.width*100,top:(r.top-b.top)/b.height*100};moved=false;el.setPointerCapture(e.pointerId)});
+    el.addEventListener("pointermove",e=>{
+      if(!start)return;const b=board.getBoundingClientRect(),s=space(el.dataset.furn),dx=e.clientX-start.x,dy=e.clientY-start.y;
+      if(Math.abs(dx)+Math.abs(dy)>5)moved=true;if(!moved)return;
+      const w=parseFloat(el.style.width),h=parseFloat(el.style.height);
+      const x=Math.max(0,Math.min(100-w,start.left+dx/b.width*100)),y=Math.max(0,Math.min(100-h,start.top+dy/b.height*100));
+      el.style.left=x+"%";el.style.top=y+"%";s.plan={x,y,w,h};
+    });
+    el.addEventListener("pointerup",()=>{start=null;if(moved){save();setTimeout(()=>moved=false,50)}});
+    el.addEventListener("pointercancel",()=>{start=null;if(moved)save()});
+    el.addEventListener("click",()=>{if(!moved)navigate("spaces",el.dataset.furn)});
+  });
+}
+const dlg=$("#dialog"), body=$("#dialogBody");
+function modal(title,html){
+  stopScan();
+  body.innerHTML=`<div class="modal"><div class="modal-head"><h2>${esc(title)}</h2><button class="close" data-close aria-label="닫기">${icon("close")}</button></div>${html}</div>`;
+  if(!dlg.open)dlg.showModal();
+}
+function closeModal(){stopScan();dlg.close()}
+dlg.addEventListener("close",stopScan);
+const option=(v,label,chosen)=>`<option value="${esc(v)}" ${v===chosen?"selected":""}>${esc(label)}</option>`;
+function parentOptions(chosen,exclude=null){
+  return option("","방 선택 또는 새 방 만들기",chosen)+data.spaces.filter(s=>!exclude||!chain(s.id).some(c=>c.id===exclude)).map(s=>option(s.id,placePath(s.id),chosen)).join("");
+}
+function spaceForm(kind="cabinet",parentId=null,editId=null){
+  const current=space(editId), k=current?.kind||kind, parent=current?.parentId??parentId??filterId??rooms()[0]?.id??"";
+  const p=current?.plan||{w:24,h:17};
+  modal(current?"공간 수정":"공간 추가",`<form id="spaceForm">
+    <label class="field">공간 종류<select name="kind" ${current?"disabled":""}>${Object.entries(kinds).map(([v,l])=>option(v,l,k)).join("")}</select></label>
+    <label class="field">공간 이름<input name="name" required maxlength="160" placeholder="예: 침실 옷장" value="${esc(current?.name||"")}"></label>
+    <div id="parentField"><label class="field">위치<select name="parent">${parentOptions(parent,editId)}</select></label>
+    <label class="field" id="newRoomField">새 방 이름<input name="newRoom" maxlength="160" placeholder="예: 내 방"></label></div>
+    <div id="planField"><label class="field">평면도 가구 너비 (%)<input name="w" type="number" min="8" max="90" value="${p.w}"></label>
+    <label class="field">평면도 가구 깊이 (%)<input name="h" type="number" min="8" max="90" value="${p.h}"></label></div>
+    <label class="field">연결할 QR 내용 (선택)<input name="qr" maxlength="1000" placeholder="스캔한 코드 또는 직접 입력" value="${esc(current?.qr||"")}"></label>
+    <button class="primary" type="submit">${current?"변경 저장":"공간 만들기"}</button>
+    ${current?'<button type="button" class="danger" id="deleteSpace" style="margin-top:12px;width:100%">공간 삭제</button>':""}</form>`);
+  const f=$("#spaceForm");
+  function toggle(){
+    const kindNow=current?.kind||f.elements.kind.value, par=f.elements.parent.value;
+    $("#parentField").hidden=kindNow==="room";
+    $("#newRoomField").hidden=kindNow==="room"||!!par;
+    f.elements.newRoom.required=kindNow!=="room"&&!par;
+    $("#planField").hidden=kindNow==="room"||!!par&&space(par)?.kind!=="room";
+  }
+  f.elements.kind.addEventListener("change",toggle);f.elements.parent.addEventListener("change",toggle);toggle();
+  f.addEventListener("submit",e=>{
+    e.preventDefault();const fd=new FormData(f), kind=current?.kind||fd.get("kind"), name=String(fd.get("name")).trim(), qr=String(fd.get("qr")).trim();
+    if(!name){toast("이름을 입력하세요.");return}
+    if(qr&&data.spaces.some(s=>s.qr===qr&&s.id!==editId)){toast("이미 다른 공간에 연결된 QR이에요.");return}
+    let parentId=kind==="room"?null:String(fd.get("parent")||"");
+    if(kind!=="room"&&!parentId){
+      const n=String(fd.get("newRoom")||"").trim();if(!n){toast("방 이름을 입력하세요.");return}
+      parentId=id();data.spaces.push({id:parentId,name:n,kind:"room",parentId:null});
+    }
+    const w=Math.max(8,Math.min(90,Number(fd.get("w"))||24)),h=Math.max(8,Math.min(90,Number(fd.get("h"))||17));
+    const plan={x:Math.min(current?.plan?.x??4,100-w),y:Math.min(current?.plan?.y??4,100-h),w,h};
+    if(current)Object.assign(current,{name,parentId,qr,plan});
+    else data.spaces.push({id:id(),name,kind,parentId,qr,plan:{...plan,x:Math.min(100-w,4+(children(parentId).length%3)*29),y:Math.min(100-h,4+Math.floor(children(parentId).length/3)*20)}});
+    closeModal();save();render();toast(current?"공간을 수정했어요.":"공간을 추가했어요.");
+  });
+  if(current)$("#deleteSpace").onclick=()=>{
+    const ids=new Set(data.spaces.filter(s=>chain(s.id).some(c=>c.id===editId)).map(s=>s.id));
+    if(!confirm("이 공간과 하위 공간, 안의 물건을 모두 삭제할까요?"))return;
+    data.spaces=data.spaces.filter(s=>!ids.has(s.id));data.items=data.items.filter(i=>!ids.has(i.spaceId));
+    selected=null;filterId=null;roomId=null;closeModal();save();render();
+  };
+}
+async function photoBlob(file){
+  const bitmap=await createImageBitmap(file), scale=Math.min(1,1000/Math.max(bitmap.width,bitmap.height));
+  const canvas=document.createElement("canvas");canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
+  canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+  return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("사진 변환 실패")),"image/jpeg",.78));
+}
+function itemForm(itemId=null,spaceId=null){
+  const current=data.items.find(i=>i.id===itemId), chosen=current?.spaceId||spaceId||selected||"";
+  if(!data.spaces.length){toast("먼저 공간을 추가해 주세요.");spaceForm("room");return}
+  modal(current?"물건 수정":"물건 등록",`<form id="itemForm">
+    ${current?'<button type="button" class="secondary" id="itemLocation">보관 위치 보기</button>':""}
+    <label class="field">물건 이름<input name="name" required maxlength="160" placeholder="예: 휴대폰 충전기" value="${esc(current?.name||"")}"></label>
+    <label class="field">보관 위치<select name="space" required>${option("","위치를 선택하세요",chosen)}${data.spaces.map(s=>option(s.id,placePath(s.id),chosen)).join("")}</select></label>
+    <label class="field">메모·검색어<textarea name="note" maxlength="1000" placeholder="색상, 종류 등">${esc(current?.note||"")}</textarea></label>
+    ${current?.photo?`<img src="/api/photo/${esc(current.photo)}" alt="물건 사진" style="max-width:100%;max-height:140px;border-radius:10px">`:""}
+    <label class="field">사진 (선택)<input name="photo" type="file" accept="image/*"></label>
+    <button class="primary" type="submit">물건 저장</button>
+    ${current?'<button type="button" class="danger" id="deleteItem" style="margin-top:12px;width:100%">물건 삭제</button>':""}</form>`);
+  const f=$("#itemForm");
+  if(current)$("#itemLocation").onclick=()=>{closeModal();navigate("spaces",current.spaceId)};
+  f.onsubmit=async e=>{
+    e.preventDefault();const fd=new FormData(f),name=String(fd.get("name")).trim(), target=String(fd.get("space"));
+    if(!name||!space(target))return;
+    const submit=f.querySelector("[type=submit]");submit.disabled=true;
+    try{
+      let photo=current?.photo||"";
+      const file=fd.get("photo");
+      if(file?.size){const blob=await photoBlob(file);const r=await api("/api/photo",{method:"POST",headers:{"content-type":"image/jpeg"},body:blob});photo=r.id}
+      const record={name,spaceId:target,note:String(fd.get("note")).trim(),photo};
+      if(current)Object.assign(current,record);else data.items.push({id:id(),...record});
+      closeModal();save();render();toast("물건을 저장했어요.");
+    }catch(err){toast(err.message)}finally{submit.disabled=false}
+  };
+  if(current)$("#deleteItem").onclick=()=>{if(confirm("이 물건을 삭제할까요?")){data.items=data.items.filter(i=>i.id!==itemId);closeModal();save();render()}};
+}
+function stopScan(){
+  scanEpoch++;if(scanFrame)cancelAnimationFrame(scanFrame);scanFrame=0;
+  if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null}
+  scanMode=null;
+}
+function handleCode(raw,mode){
+  const code=String(raw||"").trim();if(!code)return;
+  if(code.length>1000){toast("QR 내용이 너무 길어요.");return}
+  if(mode?.bind){
+    const s=space(mode.bind);if(!s)return;
+    if(data.spaces.some(x=>x.qr===code&&x.id!==s.id)){toast("이미 다른 공간에 연결된 QR이에요.");return}
+    s.qr=code;closeModal();save();render();toast("QR을 공간에 연결했어요.");return;
+  }
+  const match=data.spaces.find(s=>s.qr===code);
+  if(match){closeModal();navigate("spaces",match.id);toast("연결된 공간을 열었어요.");return}
+  modal("새 QR 연결",`<p class="muted">등록되지 않은 QR이에요. 연결할 공간을 선택해 주세요.</p>
+    <form id="linkForm"><label class="field">수납공간<select name="space" required>${option("","공간 선택","")}${data.spaces.map(s=>option(s.id,placePath(s.id),"")).join("")}</select></label>
+    <button class="primary" type="submit">QR 연결</button></form>
+    ${!data.spaces.length?'<button class="secondary" data-add="room">방부터 추가</button>':""}`);
+  $("#linkForm").onsubmit=e=>{e.preventDefault();const s=space(new FormData(e.target).get("space"));if(s){s.qr=code;closeModal();save();navigate("spaces",s.id);toast("QR을 연결했어요.")}};
+}
+function openScan(bind=null){
+  modal(bind?"공간에 QR 연결":"QR 스캔",`<p class="muted">집에 붙어 있는 QR을 카메라에 비춰 주세요. 처음에는 공간에 연결할 수 있어요.</p>
+    <div class="scan-target" style="margin-top:14px"><video class="scanner" id="video" playsinline muted></video></div>
+    <div class="actions"><button class="primary" id="startCam">${icon("camera")} 카메라 켜기</button></div>
+    <label class="field">QR 사진에서 읽기<input id="qrPhoto" type="file" accept="image/*" capture="environment"></label>
+    <form id="codeForm"><label class="field">코드 직접 입력<input name="code" maxlength="1000" placeholder="QR 내용 또는 식별 코드"></label><button class="secondary" type="submit">코드 확인</button></form>`);
+  scanMode={bind};const mode=scanMode;
+  $("#codeForm").onsubmit=e=>{e.preventDefault();handleCode(new FormData(e.target).get("code"),mode)};
+  $("#qrPhoto").onchange=async e=>{
+    const f=e.target.files[0];if(!f)return;
+    try{const b=await createImageBitmap(f),c=document.createElement("canvas");c.width=b.width;c.height=b.height;const ctx=c.getContext("2d");ctx.drawImage(b,0,0);b.close();const im=ctx.getImageData(0,0,c.width,c.height);const found=jsQR(im.data,im.width,im.height);if(found)handleCode(found.data,mode);else toast("QR을 찾지 못했어요. 더 선명한 사진을 선택하세요.")}catch{toast("사진을 읽지 못했어요.")}
+  };
+  $("#startCam").onclick=async()=>{
+    const epoch=scanEpoch, video=$("#video"), button=$("#startCam");button.disabled=true;
+    try{
+      if(!navigator.mediaDevices?.getUserMedia)throw Error();
+      const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+      if(epoch!==scanEpoch||!dlg.open){stream.getTracks().forEach(t=>t.stop());return}
+      scanStream=stream;video.srcObject=stream;await video.play();
+      const c=document.createElement("canvas"),ctx=c.getContext("2d",{willReadFrequently:true});
+      const tick=()=>{
+        if(!scanStream||epoch!==scanEpoch)return;
+        if(video.readyState>=2&&video.videoWidth){
+          c.width=Math.min(video.videoWidth,800);c.height=Math.round(video.videoHeight*c.width/video.videoWidth);ctx.drawImage(video,0,0,c.width,c.height);
+          const im=ctx.getImageData(0,0,c.width,c.height), found=jsQR(im.data,im.width,im.height,{inversionAttempts:"dontInvert"});
+          if(found){handleCode(found.data,mode);return}
+        }
+        scanFrame=requestAnimationFrame(tick);
+      };tick();button.textContent="카메라 사용 중";
+    }catch{button.disabled=false;toast("카메라 권한을 확인하거나 QR 사진을 선택하세요.")}
+  };
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b||b.disabled)return;const d=b.dataset;
+  if("close" in d){closeModal();return}
+  if(d.nav){navigate(d.nav);return}
+  if(d.open){closeModalIfOpen();navigate("spaces",d.open);return}
+  if("back" in d){navigate("spaces",d.back||null);return}
+  if("filter" in d){filterId=d.filter||null;render();return}
+  if(d.room){roomId=d.room;render();return}
+  if(d.locate){roomId=d.locate;navigate("map");return}
+  if(d.add){spaceForm(d.add,selected||filterId||roomId);return}
+  if(d.addChild){spaceForm(space(d.addChild)?.kind==="room"?"cabinet":"drawer",d.addChild);return}
+  if(d.editSpace){spaceForm(null,null,d.editSpace);return}
+  if(d.addItem){itemForm(null,d.addItem);return}
+  if(d.item){itemForm(d.item);return}
+  if(d.bind){openScan(d.bind);return}
+});
+function closeModalIfOpen(){if(dlg.open)closeModal()}
+async function init(){
+  $("#brandIcon").innerHTML=icon("home",26);renderNav();
+  try{
+    const r=await api("/api/state");data=r.data;revision=r.revision;loaded=true;
+    $("#account").textContent=r.user;status("계정 연결됨");render();
+  }catch(e){
+    status("연결 실패");$("#content").innerHTML=`<div class="panel"><h2>공간을 불러오지 못했어요</h2><p class="sub">${esc(e.message)}</p><button class="primary" id="retry" style="margin-top:14px">다시 시도</button><p class="sub"><a href="/signin-with-chatgpt?return_to=%2F" target="_top">로그인</a></p></div>`;
+    $("#retry").onclick=init;
+  }
+}
+function downloadBackup(){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="room-inventory.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$("#sync").parentElement.onclick=()=>{
+  if(!failed)return;
+  if(conflict){
+    modal("다른 기기에서 변경됨",`<p class="muted">현재 변경사항을 파일로 보관한 뒤 최신 계정 데이터를 다시 불러올 수 있어요.</p>
+      <div class="actions"><button class="secondary" id="backupNow">변경사항 내려받기</button><button class="primary" id="reloadNow">최신 데이터 불러오기</button></div>`);
+    $("#backupNow").onclick=downloadBackup;
+    $("#reloadNow").onclick=async()=>{if(!confirm("이 기기의 저장되지 않은 변경사항을 지우고 최신 데이터를 불러올까요?"))return;
+      try{const r=await api("/api/state");data=r.data;revision=r.revision;dirty=false;failed=false;conflict=false;status("계정에 저장됨");closeModal();navigate("spaces")}catch(e){toast(e.message)}};
+  }else if(confirm("저장에 실패한 변경사항을 다시 저장할까요?"))save();
+};
+$("#accountBtn").onclick=()=>modal("내 계정",`<p class="muted">현재 로그인한 계정</p><p style="overflow-wrap:anywhere;margin:9px 0 18px">${esc($("#account").textContent)}</p><a class="secondary" href="/signout-with-chatgpt?return_to=%2F" target="_top">로그아웃</a>`);
+window.addEventListener("beforeunload",e=>{if(dirty||saving){e.preventDefault();e.returnValue=""}});
+init();
